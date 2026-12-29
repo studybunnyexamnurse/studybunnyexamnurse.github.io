@@ -26,4 +26,4 @@ npm install --no-save firebase esbuild
 npx esbuild src/backend.js --bundle --minify --format=esm --external:./config.js --outfile=js/firebase.js
 ```
 
-ฟอนต์ Bai Jamjuree และ IBM Plex Sans Thai Looped ใช้สัญญาอนุญาต SIL Open Font License
+ฟอนต์ Kodchasan และ IBM Plex Sans Thai Looped ใช้สัญญาอนุญาต SIL Open Font License

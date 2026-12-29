@@ -66,61 +66,51 @@ function setSize(px) {
 }
 
 // ---------- หน้าแรก ----------
+// จำนวนข้อที่ทำแล้วในชุดที่ s (ชุดละ 100 ข้อ) ของความคืบหน้า p
+const setDone = (p, s) => Object.keys(p.a).filter(k => Math.floor(k / SET) === s).length;
+// แถบ 5 ท่อนต่อวิชา ท่อนละ 100 ข้อ ยาวตามจำนวนข้อที่ทำในท่อนนั้น
+const segs = id => {
+  const p = store.s[id] || {a: {}};
+  return `<span class="segs" aria-hidden="true">${[0, 1, 2, 3, 4].map(s => `<i style="--f:${setDone(p, s)}%"></i>`).join('')}</span>`;
+};
+
 function showHome() {
   subject = null;
   document.title = SITE;
   const last = store.last && count(store.last).done ? store.last : null;
+  const total = SUBJECTS.reduce((sum, _, j) => sum + count(j + 1).done, 0);
   app.innerHTML = `<div class="front">
-    <h1>ฝึกทำข้อสอบพยาบาล 8 วิชา วิชาละ 500 ข้อ</h1>
-    <p class="lead">หนึ่งวงคือหนึ่งข้อ ทำแล้ววงจะเป็นสีเขียวเมื่อตอบถูก และสีแดงเมื่อตอบผิด ทุกข้อมีเฉลยพร้อมเหตุผลและเอกสารอ้างอิง</p>
-    ${last ? `<a class="btn main" href="#s${last}">ทำต่อ ${esc(SUBJECTS[last - 1])} ข้อ ${progress(last).i + 1}</a>` : ''}
+    <h1 class="title">วันนี้ฝึกวิชาไหนดี</h1>
+    <p class="count">${total ? `ทำไปแล้ว ${total} จาก 4,000 ข้อ` : 'มี 8 วิชา วิชาละ 500 ข้อ พร้อมเฉลยทุกข้อ'}</p>
+    <img class="bunny" src="img/bunny.svg" width="220" height="290" alt="">
+    ${last ? `<a class="btn main resume" href="#s${last}">ทำต่อ ${esc(SUBJECTS[last - 1])} ข้อ ${progress(last).i + 1}</a>` : ''}
     <ul class="sheet">${SUBJECTS.map((name, j) => {
-      const {done, right} = count(j + 1);
-      return `<li><a href="#s${j + 1}"><span><strong>${esc(name)}</strong>
-        <span class="state">${done ? `ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : 'ยังไม่ได้เริ่ม'}</span></span>
-        <canvas data-id="${j + 1}" aria-hidden="true"></canvas></a></li>`;
+      const id = j + 1, {done, right} = count(id);
+      return `<li class="c${id}"><a href="#s${id}">
+        <span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${id}"/></svg></span>
+        <span class="info"><strong>${esc(name)}</strong>
+        <span class="state">${done ? `ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : 'ยังไม่ได้เริ่ม'}</span>
+        ${segs(id)}</span></a></li>`;
     }).join('')}</ul>
     <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าเก็บอยู่ในเบราว์เซอร์เครื่องนี้เท่านั้น ถ้าเปลี่ยนเครื่องจะเริ่มนับใหม่${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด และจำนวนครั้งที่เข้าใช้ของคุณ แต่ไม่เห็นคำตอบหรือคะแนน' : ''}</p>
   </div>`;
-  drawSheets();
-}
-
-function drawSheets() {
-  // light-dark() ต้องอ่านผ่าน property สีจริง
-  const probe = document.body.appendChild(document.createElement('i'));
-  const color = name => { probe.style.color = `var(${name})`; return getComputedStyle(probe).color; };
-  const line = color('--rule'), right = color('--right'), wrong = color('--wrong');
-  probe.remove();
-  app.querySelectorAll('canvas').forEach(cv => {
-    const w = cv.clientWidth, h = cv.clientHeight, d = devicePixelRatio || 1, p = store.s[cv.dataset.id];
-    if (!w) return;
-    cv.width = w * d; cv.height = h * d;
-    const g = cv.getContext('2d'), cols = w / h > 8 ? 100 : 50, cx = w / cols, cy = h / (TOTAL / cols);
-    g.scale(d, d);
-    g.lineWidth = Math.max(.8, cx * .1);
-    for (let n = 0; n < TOTAL; n++) {
-      g.beginPath();
-      g.ellipse((n % cols + .5) * cx, (Math.floor(n / cols) + .5) * cy, cx * .4, cy * .33, 0, 0, 7);
-      if (p && p.a[n] !== undefined) { g.fillStyle = isRight(p, n) ? right : wrong; g.fill(); }
-      else { g.strokeStyle = line; g.stroke(); }
-    }
-  });
 }
 
 // ---------- ทำข้อสอบ ----------
 const cache = new Map();
 let subject = null, data = null, showWhy = false, setNo = 0, confirming = false;
 
-const missingHtml = () => level === 'owner'
-  ? `<div class="msg" role="alert"><p>ยังไม่มีข้อสอบวิชานี้ นำเข้าข้อสอบได้ที่ <a href="#people">หน้านักศึกษา</a></p></div>`
-  : `<div class="msg" role="alert"><p>ยังไม่มีข้อสอบวิชานี้ แจ้งอาจารย์</p></div>`;
+const OOPS = '<img class="face" src="img/bunny-oops.svg" alt="">';
+const missingHtml = () => `<div class="msg" role="alert"><div class="mcard">${OOPS}${level === 'owner'
+  ? `<p>ยังไม่มีข้อสอบวิชานี้ นำเข้าข้อสอบได้ที่ <a href="#people">หน้านักศึกษา</a></p>`
+  : `<p>ยังไม่มีข้อสอบวิชานี้ แจ้งอาจารย์</p>`}</div></div>`;
 
 async function openSubject(id) {
   subject = null; data = null;
   const g = gen, stale = () => g !== gen || location.hash !== '#s' + id;
   document.title = `${SUBJECTS[id - 1]} | ${SITE}`;
   if (!cache.has(id)) {
-    app.innerHTML = `<div class="msg" role="status"><p>กำลังเปิดข้อสอบวิชา${esc(SUBJECTS[id - 1])}</p></div>`;
+    app.innerHTML = `<div class="msg" role="status"><div class="mcard"><img class="face" src="img/bunny-happy.svg" alt=""><p>กำลังเปิดข้อสอบวิชา${esc(SUBJECTS[id - 1])}</p></div></div>`;
     try {
       const loaded = await loadSubject(id);
       if (g !== gen) return; // บัญชีเปลี่ยนระหว่างโหลด ห้ามเก็บข้อสอบไว้
@@ -136,8 +126,8 @@ async function openSubject(id) {
       }
       if (stale()) return;
       app.innerHTML = e?.code === 'missing' ? missingHtml()
-        : `<div class="msg" role="alert"><p>เปิดข้อสอบไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-          <button type="button" class="btn main" data-act="reload">ลองอีกครั้ง</button></div>`;
+        : `<div class="msg" role="alert"><div class="mcard">${OOPS}<p>เปิดข้อสอบไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
+          <button type="button" class="btn main" data-act="reload">ลองอีกครั้ง</button></div></div>`;
       return;
     }
   }
@@ -149,38 +139,50 @@ async function openSubject(id) {
   scrollTo(0, 0);
 }
 
-function wrongReason(text, opts) {
+function wrongItem(text, opts) {
   const m = text.match(/^([กขคง])\s*(?:ผิด)?\s*(?:เพราะ)?\s*([\s\S]*)$/);
-  if (!m) return `<dd>${esc(text)}</dd>`;
-  return `<dt><b>${m[1]}</b> ${esc(opts[LETTERS.indexOf(m[1])])}</dt><dd>ผิดเพราะ${esc(m[2])}</dd>`;
+  if (!m) return `<li><span class="txt">${esc(text)}</span></li>`;
+  return `<li><span class="wb">${m[1]}</span><span class="txt"><b>${esc(opts[LETTERS.indexOf(m[1])])}</b><span>ผิดเพราะ${/^[ก-๙]/.test(m[2]) ? '' : ' '}${esc(m[2])}</span></span></li>`;
 }
 
 function whyHtml(q) {
   const refs = (q.ref.match(/\d+/g) || []).filter(k => data.refs[k]);
   return `<section class="why" id="why" tabindex="-1">
     <h2>${esc(q.t || 'เฉลย')}</h2>
-    <h3>ข้อ ${LETTERS[q.a]} ถูกเพราะ</h3><p>${esc(q.r)}</p>
-    ${q.h ? `<h3>หลักปฏิบัติ</h3><p>${esc(q.h)}</p>` : ''}
-    <dl>${q.w.map(w => wrongReason(w, q.o)).join('')}</dl>
+    <div class="box right"><h3>ข้อ ${LETTERS[q.a]} ถูกเพราะ</h3><p>${esc(q.r)}</p></div>
+    ${q.h ? `<div class="box"><h3>หลักปฏิบัติ</h3><p>${esc(q.h)}</p></div>` : ''}
+    <ul class="wrongs">${q.w.map(w => wrongItem(w, q.o)).join('')}</ul>
     ${refs.length ? `<details><summary>เอกสารอ้างอิง ${refs.length} รายการ</summary>
       <ol>${refs.map(k => `<li>[${k}] ${esc(data.refs[k])}</li>`).join('')}</ol></details>` : ''}
   </section>`;
 }
 
+// แผงผลหลังตอบ: กระต่ายหน้ายิ้มเมื่อถูก หน้าตกใจเมื่อผิด
+function feedbackHtml(q, ans, just) {
+  return ans === q.a
+    ? `<div class="fb right" role="status"><img class="face${just ? ' hop' : ''}" src="img/bunny-happy.svg" alt="">
+        <p><strong>ถูกต้อง เก่งมาก</strong></p></div>`
+    : `<div class="fb wrong" role="status"><img class="face" src="img/bunny-oops.svg" alt="">
+        <p><strong>ยังไม่ใช่ คำตอบที่ถูกคือ ${LETTERS[q.a]}</strong><small>อ่านเฉลยแล้วลองใหม่ได้</small></p></div>`;
+}
+
 function render(just = false) {
   const p = progress(subject), n = p.i, q = data.items[n], ans = p.a[n], done = ans !== undefined, c = count(subject);
-  app.innerHTML = `<div class="room"><div class="work">
-    <p class="where"><span>${esc(SUBJECTS[subject - 1])}</span><span>ถูก ${c.right} จาก ${c.done} ข้อที่ทำ</span></p>
-    <div class="ask"><span class="num">ข้อ ${n + 1}</span><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
+  const sn = Math.floor(n / SET);
+  app.innerHTML = `<div class="room"><div class="work c${subject}">
+    <div class="where"><span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${subject}"/></svg></span><span>${esc(SUBJECTS[subject - 1])}</span></span><span>ถูก ${c.right} จาก ${c.done} ข้อที่ทำ</span></div>
+    <div class="bar" aria-hidden="true"><i style="--f:${setDone(p, sn)}%"></i></div>
+    <div class="ask"><p class="qn"><span class="num">ข้อ ${n + 1}</span><span class="setno">ชุด ${sn + 1}</span></p><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
     <div class="opts">${q.o.map((text, i) => {
       const ok = done && i === q.a, no = done && i === ans && !ok;
       const mark = ok ? (ans === i ? 'คุณตอบถูก' : 'คำตอบที่ถูก') : no ? 'คุณตอบข้อนี้' : '';
       return `<button type="button" class="opt ${ok ? 'on ok' : no ? 'on no' : ''} ${just && i === ans ? 'just' : ''}" data-act="answer" data-v="${i}" ${done ? 'disabled' : ''}>
-        <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(text)}${mark ? `<span class="mark">${mark}</span>` : ''}</span></button>`;
+        <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(text)}${mark ? `<span class="sr">${mark}</span>` : ''}</span></button>`;
     }).join('')}</div>
+    ${done ? feedbackHtml(q, ans, just) : ''}
     ${done ? `<div class="after">
       <button type="button" class="btn ${showWhy ? '' : 'main'}" data-act="why" aria-expanded="${showWhy}">${showWhy ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button>
-      <button type="button" class="btn" data-act="redo">ทำข้อนี้ใหม่</button></div>` : '<div class="after"></div>'}
+      <button type="button" class="btn" data-act="redo">ทำข้อนี้ใหม่</button></div>` : ''}
     ${done && showWhy ? whyHtml(q) : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="go" data-v="${n - 1}" ${n ? '' : 'disabled'}>ก่อนหน้า</button>
@@ -239,6 +241,9 @@ function answer(i) {
 }
 
 // ---------- หน้าเข้าสู่ระบบ และสิทธิ์ ----------
+// โลโก้ G สี่สีของ Google
+const GOOGLE_G = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+
 function renderGate() {
   const emailLine = who ? `<p class="who">${esc(who.email)}</p>` : '';
   const signout = '<button type="button" class="btn" data-act="signout">ใช้บัญชีอื่น</button>';
@@ -253,7 +258,7 @@ function renderGate() {
     case 'signedout':
       body = '<h1>เข้าสู่ระบบ</h1><p>ใช้บัญชี Google ที่อาจารย์อนุมัติแล้ว</p>' + (IN_APP_RE.test(navigator.userAgent)
         ? '<p>เปิดหน้านี้ใน Chrome หรือ Safari เพื่อเข้าสู่ระบบด้วย Google</p>'
-        : '<div class="stack"><button type="button" class="btn main" data-act="signin">เข้าสู่ระบบด้วย Google</button></div>');
+        : `<div class="stack"><button type="button" class="btn google" data-act="signin">${GOOGLE_G}<span>เข้าสู่ระบบด้วย Google</span></button></div>`);
       break;
     case 'none':
       body = `<h1>อีเมลนี้ยังไม่ได้รับอนุมัติ</h1>${emailLine}
@@ -268,10 +273,13 @@ function renderGate() {
         <div class="stack"><button type="button" class="btn main" data-act="recheck">ลองอีกครั้ง</button>${signout}</div>`;
   }
   const msg = gateMsg ? `<p class="gate-msg" role="alert">${esc(gateMsg)}</p>` : '';
+  // ตอนผิดพลาด กระต่ายหน้าตกใจอยู่ในการ์ดเหนือหัวข้อ ที่อื่นกระต่ายยืนอยู่เหนือการ์ด
+  const err = level === 'error';
+  const face = err ? '<img class="face" src="img/bunny-oops.svg" alt="">' : '';
   document.title = SITE;
-  app.innerHTML = `<section class="gate"><div class="card">
-    <img src="img/nurse.svg" alt="" width="320" height="240" class="nurse">
-    ${body}${msg}
+  app.innerHTML = `<section class="gate"><div class="gwrap">
+    ${err ? '' : '<img class="bunny" src="img/bunny.svg" width="220" height="290" alt="">'}
+    <div class="card">${face}${body}${msg}</div>
   </div></section>`;
 }
 
@@ -421,8 +429,9 @@ function renderPeople() {
     : '<p class="pmsg" role="status" id="importstatus"></p>';
   app.innerHTML = `<div class="people">
     <h1>นักศึกษา</h1>
+    <div class="pcard">
     ${note}
-    <section aria-labelledby="p-ask"><h2 id="p-ask">รออนุมัติ</h2>${askList}</section>
+    <section class="${asking.length ? 'pending' : ''}" aria-labelledby="p-ask"><h2 id="p-ask">รออนุมัติ${asking.length ? ` ${asking.length} คน` : ''}</h2>${askList}</section>
     <section aria-labelledby="p-add"><h2 id="p-add">เพิ่มอีเมลเอง</h2>
       <form id="addform" class="addform">
         <label for="emails">อีเมลของนักศึกษา</label>
@@ -437,6 +446,7 @@ function renderPeople() {
       <span id="examslot"></span>
       ${note2}
     </section>
+    </div>
   </div>`;
   app.querySelector('#examslot')?.replaceWith(examInput);
   examInput.disabled = importing;
@@ -555,10 +565,6 @@ document.addEventListener('keydown', e => {
 });
 
 addEventListener('hashchange', route);
-let timer;
-addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => subject || drawSheets(), 120); });
-matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => subject || drawSheets());
-
 // LINE ในตัวเบราว์เซอร์บล็อกการเข้าสู่ระบบด้วย Google จึงเปิดหน้านี้ในเบราว์เซอร์ภายนอกก่อน
 const url = new URL(location.href);
 if (/Line\//i.test(navigator.userAgent) && !url.searchParams.has('openExternalBrowser')) {
