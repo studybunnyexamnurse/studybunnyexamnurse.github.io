@@ -8,6 +8,9 @@ import {
   summary, wrongDrill, wrongItems,
 } from './stats.js';
 import {
+  notesCard, notesFlush, notesInit, notesMarks, notesPage, notesStart, notesStop,
+} from './notes.js';
+import {
   MINUTES, answer as setAnswer, areaScore, finished, newSession, passOk, remaining, startSection, submitSection, timeUp, toggleFlag,
   totals,
 } from './exam.js';
@@ -102,7 +105,7 @@ function showHome() {
         <span class="state">${done ? `ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : 'ยังไม่ได้เริ่ม'}</span>
         ${segs(id)}</span></a></li>`;
     }).join('')}</ul>
-    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าของโหมดฝึกอยู่ในเครื่องนี้ ส่วนสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็เห็น${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''}</p>
+    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าของโหมดฝึกอยู่ในเครื่องนี้ ส่วนสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็เห็น${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''} โน้ตมีแค่คุณที่เห็น อาจารย์เปิดดูไม่ได้</p>
   </div>`;
 }
 
@@ -193,18 +196,19 @@ function render(just = false) {
     ${done ? `<div class="after">
       <button type="button" class="btn ${showWhy ? '' : 'main'}" data-act="why" aria-expanded="${showWhy}">${showWhy ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button>
       <button type="button" class="btn" data-act="redo">ทำข้อนี้ใหม่</button></div>` : ''}
+    ${notesCard(subject, currentItem(), false)}
     ${done && showWhy ? whyHtml(q) : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="go" data-v="${n - 1}" ${n ? '' : 'disabled'}>ก่อนหน้า</button>
       <button type="button" class="btn" data-act="pick">เลือกข้อ</button>
       <button type="button" class="btn main" data-act="go" data-v="${n + 1}" ${n < TOTAL - 1 ? '' : 'disabled'}>ถัดไป</button>
     </nav></div>
-    <aside class="side" aria-label="เลือกข้อ">${pickerHtml()}</aside></div>`;
+    <aside class="side" aria-label="เลือกข้อ">${notesCard(subject, currentItem(), true)}${pickerHtml()}</aside></div>`;
 }
 
 // ---------- แผ่นเลือกข้อ (ด้านข้างบนจอกว้าง หน้าต่างบนมือถือ) ----------
 function pickerHtml() {
-  const p = progress(subject);
+  const p = progress(subject), marks = notesMarks(subject);
   const todo = find(n => p.a[n] === undefined, p.i + 1), miss = find(n => p.a[n] !== undefined && !isRight(p, n), p.i + 1);
   return `<div class="pick"><h2>เลือกข้อ</h2>
     <form><input name="n" type="number" inputmode="numeric" min="1" max="${TOTAL}" required placeholder="เลขข้อ 1 ถึง ${TOTAL}" aria-label="เลขข้อ"><button class="btn">ไป</button></form>
@@ -213,12 +217,13 @@ function pickerHtml() {
       <button type="button" class="btn" data-act="go" data-v="${miss}" ${miss < 0 ? 'disabled' : ''}>ข้อที่ตอบผิด</button></div>
     <div class="sets" role="group" aria-label="ชุดข้อสอบ">${[0, 1, 2, 3, 4].map(s =>
       `<button type="button" data-act="set" data-v="${s}" aria-pressed="${s === setNo}">ชุด ${s + 1}</button>`).join('')}</div>
-    <div class="dots">${Array.from({length: SET}, (_, j) => {
+    <div class="dots" data-sid="${subject}">${Array.from({length: SET}, (_, j) => {
       const n = setNo * SET + j, d = p.a[n] !== undefined, r = isRight(p, n);
-      return `<button type="button" data-act="go" data-v="${n}" class="${d ? (r ? 'g' : 'r') : ''}" ${n === p.i ? 'aria-current="true"' : ''}
-        aria-label="ข้อ ${n + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}">${n + 1}</button>`;
+      const noted = !!marks[n]?.x;
+      return `<button type="button" data-act="go" data-v="${n}" class="${d ? (r ? 'g' : 'r') : ''}" ${noted ? 'data-note' : ''} ${n === p.i ? 'aria-current="true"' : ''}
+        aria-label="ข้อ ${n + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}${noted ? ' มีโน้ต' : ''}">${n + 1}</button>`;
     }).join('')}</div>
-    <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด</p>
+    <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด มุมส้มคือมีโน้ต</p>
     <div class="reset">${confirming
       ? `<p>ล้างคำตอบทั้งหมดของวิชานี้หรือไม่ ล้างแล้วเรียกคืนไม่ได้</p>
          <button type="button" class="btn danger" data-act="wipe">ล้างคำตอบ</button><button type="button" class="btn" data-act="keep">เก็บไว้</button>`
@@ -231,8 +236,13 @@ function drawPicker() {
 }
 const refocus = act => (dlg.open ? dlg : app).querySelector(act)?.focus({preventScroll: true});
 
+// ข้อปัจจุบันที่ใช้เก็บโน้ต ดัชนีในวิชา 0 ถึง 499 ในแบบฝึกคือข้อในรายการฝึก
+const currentItem = () => (location.hash === '#drill' && drill ? drill.list[drill.pos] : progress(subject).i);
+// เปิดข้อจากหน้าโน้ต ตั้งตำแหน่งของวิชานั้นแล้วไปหน้าทำข้อ
+function openItem(sid, n) { progress(sid).i = n; save(); location.hash = '#s' + sid; }
 function go(n) {
   if (!(n >= 0 && n < TOTAL)) return;
+  notesFlush();
   progress(subject).i = n; save();
   setNo = Math.floor(n / SET); showWhy = false; confirming = false;
   if (dlg.open) dlg.close();
@@ -313,7 +323,7 @@ async function checkAccess() {
   const lv = await fetchLevel();
   if (g !== gen) return;
   level = lv;
-  if (inApp()) { loadProgress(email); startStats(email, g); }
+  if (inApp()) { loadProgress(email); startStats(email, g); notesStart(email); }
   if (level === 'approved' && !visitNoted.has(email)) { // นับครั้งเดียวต่อการเปิดหน้าหนึ่งครั้ง ไม่นับซ้ำตอนกดตรวจอีกครั้ง
     visitNoted.add(email);
     noteVisit(email).catch(() => {});
@@ -323,6 +333,7 @@ async function checkAccess() {
 
 function onAccount(user) {
   if (statsDirty && statsOwner) uploadNow(); // ส่งสถิติของบัญชีเดิมก่อนเปลี่ยนบัญชี
+  notesStop(); // ส่งโน้ตที่ค้างของบัญชีเดิมก่อนเปลี่ยนบัญชี
   gen++;
   who = user;
   gateMsg = '';
@@ -1092,12 +1103,13 @@ function renderDrill() {
     }).join('')}</div>
     ${done ? feedbackHtml(q, ans, false) : ''}
     ${done ? `<div class="after"><button type="button" class="btn ${d.why ? '' : 'main'}" data-act="dwhy" aria-expanded="${d.why}">${d.why ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button></div>` : ''}
+    ${notesCard(d.id, currentItem(), false)}
     ${done && d.why ? whyHtml(q, refs, null) : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="dgo" data-v="${p - 1}" ${p ? '' : 'disabled'}>ก่อนหน้า</button>
       <a class="btn" href="#stats">กลับไปสถิติ</a>
       <button type="button" class="btn main" data-act="dgo" data-v="${p + 1}">${p < total - 1 ? 'ถัดไป' : 'ดูผล'}</button>
-    </nav></div></div>`;
+    </nav></div><aside class="side" aria-label="โน้ต">${notesCard(d.id, currentItem(), true)}</aside></div>`;
   if (!done) return;
   refocus('[data-act=dwhy]');
 }
@@ -1112,6 +1124,7 @@ function drillAnswer(i) {
 function drillGo(v) {
   const d = drill;
   if (!d || v < 0 || v > d.list.length) return;
+  notesFlush();
   d.why = false;
   if (v === d.list.length) d.end = true; else d.pos = v;
   renderDrill();
@@ -1158,13 +1171,20 @@ function showStudent(id) {
   withItems(id, () => { app.innerHTML = head + subjectHtml(studentSt, id, '#student', true, studentEmail); });
 }
 
+// ---------- โน้ตของฉัน ----------
+function showNotes() {
+  document.title = `โน้ตของฉัน | ${SITE}`;
+  notesPage(app);
+  scrollTo(0, 0);
+}
+
 // ---------- เส้นทาง ----------
-const TABS = [['#', 'ฝึกทำ', 't1', 'home'], ['#exam', 'สอบจำลอง', 't2', 'exam'], ['#stats', 'สถิติ', 't3', 'stats']];
+const TABS = [['#', 'ฝึกทำ', 't1', 'home'], ['#exam', 'สอบจำลอง', 't2', 'exam'], ['#stats', 'สถิติ', 't3', 'stats'], ['#notes', 'โน้ต', 't4', 'notes']];
 // แถบเมนูแสดงเฉพาะหน้าระดับบนสุด ซ่อนระหว่างทำข้อ ระหว่างสอบ และหน้าผลสอบ
 function renderTabs(h) {
   const el = $('tabs');
   const hidden = !inApp() || /^#(s[1-8]|drill|result|student)/.test(h) || (h === '#exam' && !!store.x);
-  const active = h === '#exam' ? 'exam' : /^#stats/.test(h) ? 'stats' : h === '#people' ? '' : 'home';
+  const active = h === '#exam' ? 'exam' : /^#stats/.test(h) ? 'stats' : h === '#notes' ? 'notes' : h === '#people' ? '' : 'home';
   el.hidden = hidden;
   document.body.classList.toggle('tabbed', !hidden);
   el.innerHTML = hidden ? '' : TABS.map(([href, label, icon, key]) =>
@@ -1173,6 +1193,7 @@ function renderTabs(h) {
 
 function route() {
   if (dlg.open) dlg.close();
+  notesFlush(); // เปลี่ยนหน้า ส่งโน้ตที่ค้างไว้ก่อน
   const h = location.hash;
   renderHeader();
   subject = null; data = null;
@@ -1187,6 +1208,7 @@ function route() {
   if (h === '#result') return showResult();
   if (h === '#drill') return showDrill();
   if (h === '#stats') return showStats();
+  if (h === '#notes') return showNotes();
   if ((m = h.match(/^#stats\/([1-8])$/))) return showStatsSub(Number(m[1]));
   if (h === '#student') return showStudent(0);
   if ((m = h.match(/^#student\/([1-8])$/))) return showStudent(Number(m[1]));
@@ -1302,6 +1324,9 @@ document.addEventListener('toggle', e => {
   if (e.target.classList?.contains('rgroup') && e.target.open) fillGroup(e.target);
 }, true);
 
+notesInit({
+  key: KEY, subjects: SUBJECTS, topicOf: (sid, n) => cache.get(sid)?.items[n]?.t ?? '', openItem,
+});
 addEventListener('hashchange', route);
 // LINE ในตัวเบราว์เซอร์บล็อกการเข้าสู่ระบบด้วย Google จึงเปิดหน้านี้ในเบราว์เซอร์ภายนอกก่อน
 const url = new URL(location.href);
