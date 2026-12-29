@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me() { return request.auth.token.email.lower(); }
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function isOwner() { return signedIn() && exists(/databases/$(database)/documents/owner/$(me())); }
+    function isApproved() { return signedIn() && exists(/databases/$(database)/documents/allow/$(me())); }
+
+    // สร้างเองใน Firebase console เท่านั้น
+    match /owner/{e} {
+      allow get: if signedIn() && e == me();
+    }
+    match /allow/{e} {
+      allow get: if signedIn() && e == me();
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && e == e.lower();
+    }
+    match /requests/{e} {
+      allow get: if signedIn() && e == me();
+      allow create: if signedIn() && e == me()
+        && request.resource.data.keys().hasOnly(['name', 'at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.at == request.time;
+      allow read, delete: if isOwner();
+    }
+    // บันทึกการเข้าใช้: เจ้าของอีเมลเพิ่มได้ทีละ 1 ครั้ง อาจารย์ดูได้คนเดียว
+    match /seen/{e} {
+      allow create: if isApproved() && e == me()
+        && request.resource.data.keys().hasOnly(['at', 'n'])
+        && request.resource.data.at == request.time && request.resource.data.n == 1;
+      allow update: if isApproved() && e == me()
+        && request.resource.data.keys().hasOnly(['at', 'n'])
+        && request.resource.data.at == request.time && request.resource.data.n == resource.data.n + 1;
+      allow read, delete: if isOwner();
+    }
+    match /exams/{id} {
+      allow get: if isOwner() || isApproved();
+      allow write: if isOwner();
+    }
+  }
+}
