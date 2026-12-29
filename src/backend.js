@@ -186,3 +186,16 @@ export async function loadStats(email) {
 export function saveStats(email, obj) {
   return setDoc(doc(db, 'stats', norm(email)), {at: serverTimestamp(), json: JSON.stringify(obj)});
 }
+
+// ---------- โน้ต (เจ้าของบัญชีเท่านั้น อาจารย์อ่านไม่ได้) ----------
+// notes/{อีเมล}/subjects/s{วิชา} = {at, json} โดย json เป็นข้อความ JSON ของ {"ข้อ": {x, t}}
+// ไม่มีข้อมูลหรืออ่านไม่ได้ คืน null ความล้มเหลวของเครือข่ายโยนออกไป
+export async function loadNotes(email, id) {
+  const snap = await getDoc(doc(db, 'notes', norm(email), 'subjects', `s${id}`));
+  if (!snap.exists()) return null;
+  try { return JSON.parse(snap.data().json); } catch { return null; }
+}
+
+export function saveNotes(email, id, obj) {
+  return setDoc(doc(db, 'notes', norm(email), 'subjects', `s${id}`), {at: serverTimestamp(), json: JSON.stringify(obj)});
+}

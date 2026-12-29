@@ -11,6 +11,9 @@ import {
 import {newSeed, optOrder, order} from './shuffle.js';
 import {cleanProgressMap, fresh, mergeProgress, nextRound, tally} from './progress.js';
 import {
+  notesCard, notesFlush, notesInit, notesMarks, notesPage, notesStart, notesStop,
+} from './notes.js';
+import {
   FAST_SEC, MINUTES, SLOW_SEC, addTime, answer as setAnswer, areaScore, blanks, dueWarning, examOrder, examRecord, finished,
   firstBlank, newSession, passOk, remaining, startSection, submitSection, sumBehaviour, timeUp, toggleFlag, totals,
 } from './exam.js';
@@ -121,7 +124,7 @@ function showHome() {
         <span class="state">${done ? `รอบที่ ${no} ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : no > 1 ? `รอบที่ ${no} ยังไม่ได้เริ่ม` : 'ยังไม่ได้เริ่ม'}</span>
         ${segs(id)}</span></a></li>`;
     }).join('')}</ul>
-    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''}</p>
+    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''} โน้ตมีแค่คุณที่เห็น อาจารย์เปิดดูไม่ได้</p>
   </div>`;
   mountBunny(app.querySelector('img.bunny'));
 }
@@ -245,6 +248,7 @@ function render(just = false) {
     ${done ? `<div class="after">
       <button type="button" class="btn ${showWhy ? '' : 'main'}" data-act="why" aria-expanded="${showWhy}">${showWhy ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button>
       <button type="button" class="btn" data-act="redo">ทำข้อนี้ใหม่</button></div>` : ''}
+    ${notesCard(subject, currentItem(), false)}
     ${done && showWhy ? whyHtml(q, data.refs, 'why', oo) : ''}
     ${c.done === TOTAL ? `<section class="fin"><h2>รอบที่ ${p.no} ทำครบ ${TOTAL} ข้อแล้ว</h2><p>ถูก ${c.right} ข้อ คิดเป็น ${Math.round(c.right * 100 / TOTAL)}%</p>
       <div class="reset" data-w="fin">${roundHtml('fin')}</div></section>` : ''}
@@ -253,12 +257,12 @@ function render(just = false) {
       <button type="button" class="btn" data-act="pick">เลือกข้อ</button>
       <button type="button" class="btn main" data-act="go" data-v="${pos + 1}" ${pos < TOTAL - 1 ? '' : 'disabled'}>ถัดไป</button>
     </nav></div>
-    <aside class="side" aria-label="เลือกข้อ">${pickerHtml()}</aside></div>`;
+    <aside class="side" aria-label="เลือกข้อ">${notesCard(subject, currentItem(), true)}${pickerHtml()}</aside></div>`;
 }
 
 // ---------- แผ่นเลือกข้อ (ด้านข้างบนจอกว้าง หน้าต่างบนมือถือ) ----------
 function pickerHtml() {
-  const p = progress(subject), ord = orderOf(p.sh); // เลขที่เห็นคือตำแหน่งในลำดับ
+  const p = progress(subject), ord = orderOf(p.sh), marks = notesMarks(subject); // เลขที่เห็นคือตำแหน่งในลำดับ
   const todo = find(j => p.a[ord[j]] === undefined, p.i + 1), miss = find(j => p.a[ord[j]] !== undefined && !isRight(p, ord[j]), p.i + 1);
   return `<div class="pick"><h2>เลือกข้อ</h2>
     ${mixHtml(p)}
@@ -268,12 +272,12 @@ function pickerHtml() {
       <button type="button" class="btn" data-act="go" data-v="${miss}" ${miss < 0 ? 'disabled' : ''}>ข้อที่ตอบผิด</button></div>
     <div class="sets" role="group" aria-label="ชุดข้อสอบ">${[0, 1, 2, 3, 4].map(s =>
       `<button type="button" data-act="set" data-v="${s}" aria-pressed="${s === setNo}">ชุด ${s + 1}</button>`).join('')}</div>
-    <div class="dots">${Array.from({length: SET}, (_, j) => {
-      const pos = setNo * SET + j, n = ord[pos], d = p.a[n] !== undefined, r = isRight(p, n);
-      return `<button type="button" data-act="go" data-v="${pos}" class="${d ? (r ? 'g' : 'r') : ''}" ${pos === p.i ? 'aria-current="true"' : ''}
-        aria-label="ข้อ ${pos + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}">${pos + 1}</button>`;
+    <div class="dots" data-sid="${subject}">${Array.from({length: SET}, (_, j) => {
+      const pos = setNo * SET + j, n = ord[pos], d = p.a[n] !== undefined, r = isRight(p, n), noted = !!marks[n]?.x;
+      return `<button type="button" data-act="go" data-v="${pos}" class="${d ? (r ? 'g' : 'r') : ''}" data-n="${n}" ${noted ? 'data-note' : ''} ${pos === p.i ? 'aria-current="true"' : ''}
+        aria-label="ข้อ ${pos + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}${noted ? ' มีโน้ต' : ''}">${pos + 1}</button>`;
     }).join('')}</div>
-    <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด</p>
+    <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด มุมส้มคือมีโน้ต</p>
     <div class="reset" data-w="pick">${roundHtml('pick')}</div></div>`;
 }
 function drawPicker() {
@@ -285,9 +289,21 @@ function drawPicker() {
 }
 const refocus = act => (dlg.open ? dlg : app).querySelector(act)?.focus({preventScroll: true});
 
+// ข้อปัจจุบันที่ใช้เก็บโน้ต ดัชนีในวิชา 0 ถึง 499 ในแบบฝึกคือข้อในรายการฝึก
+const currentItem = () => {
+  if (location.hash === '#drill' && drill) return drill.list[drill.pos];
+  const p = progress(subject);
+  return orderOf(p.sh)[p.i];
+};
+// เปิดข้อจากหน้าโน้ต ตั้งตำแหน่งของวิชานั้นตามลำดับที่ใช้อยู่ แล้วไปหน้าทำข้อ
+function openItem(sid, n) {
+  const p = progress(sid);
+  p.i = orderOf(p.sh).indexOf(n); save(); location.hash = '#s' + sid;
+}
 // ไปที่ตำแหน่ง pos ในลำดับปัจจุบัน
 function go(pos) {
   if (!(pos >= 0 && pos < TOTAL)) return;
+  notesFlush();
   const p = progress(subject);
   p.i = pos;
   // ตำแหน่งนับเป็นการเปลี่ยนแปลงเมื่อรับข้อมูลจากบัญชีแล้วเท่านั้น เครื่องที่ข้อมูลเก่าจะไม่ทับลำดับของอีกเครื่อง
@@ -392,6 +408,12 @@ function renderGate() {
 }
 
 function renderHeader() {
+  // ทุกหน้ายกเว้นหน้าแรก ชื่อเว็บมุมซ้ายกลายเป็นปุ่มกลับหน้าแรก กระต่ายกระโดดในปุ่ม
+  const away = inApp() && !!location.hash && location.hash !== '#';
+  const home = $('home');
+  home.classList.toggle('back', away);
+  home.classList.toggle('calm', runningNow()); // ระหว่างสอบกระต่ายอยู่นิ่ง ไม่รบกวนสมาธิ
+  home.querySelector('.brand').innerHTML = away ? '<b>หน้าแรก</b>' : '<b>studybunny</b><small>แนวข้อสอบพยาบาล</small>';
   const owner = level === 'owner' ? '<a class="btn" href="#people">นักศึกษา</a>' : '';
   // ระหว่างสอบซ่อนปุ่มบัญชี ให้ทำข้อสอบอย่างเดียว
   $('acct').innerHTML = who && !runningNow() ? `${owner}<button type="button" class="btn" data-act="signout">ออก</button>` : '';
@@ -410,7 +432,7 @@ async function checkAccess() {
   const lv = await fetchLevel();
   if (g !== gen) return;
   level = lv;
-  if (inApp()) { loadProgress(email); startStats(email, g); }
+  if (inApp()) { loadProgress(email); startStats(email, g); notesStart(email); }
   if (level === 'approved' && !visitNoted.has(email)) { // นับครั้งเดียวต่อการเปิดหน้าหนึ่งครั้ง ไม่นับซ้ำตอนกดตรวจอีกครั้ง
     visitNoted.add(email);
     noteVisit(email).catch(() => {});
@@ -420,6 +442,7 @@ async function checkAccess() {
 
 function onAccount(user) {
   if (statsDirty && statsOwner) uploadNow(); // ส่งสถิติของบัญชีเดิมก่อนเปลี่ยนบัญชี
+  notesStop(); // ส่งโน้ตที่ค้างของบัญชีเดิมก่อนเปลี่ยนบัญชี
   gen++;
   who = user;
   gateMsg = '';
@@ -1387,12 +1410,13 @@ function renderDrill() {
     }).join('')}</div>
     ${done ? feedbackHtml(q, ans, false, oo) + triedHtml(d.id, n) : ''}
     ${done ? `<div class="after"><button type="button" class="btn ${d.why ? '' : 'main'}" data-act="dwhy" aria-expanded="${d.why}">${d.why ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button></div>` : ''}
+    ${notesCard(d.id, currentItem(), false)}
     ${done && d.why ? whyHtml(q, refs, null, oo) : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="dgo" data-v="${p - 1}" ${p ? '' : 'disabled'}>ก่อนหน้า</button>
       <a class="btn" href="#stats">กลับไปสถิติ</a>
       <button type="button" class="btn main" data-act="dgo" data-v="${p + 1}">${p < total - 1 ? 'ถัดไป' : 'ดูผล'}</button>
-    </nav></div></div>`;
+    </nav></div><aside class="side" aria-label="โน้ต">${notesCard(d.id, currentItem(), true)}</aside></div>`;
   if (!done) return;
   refocus('[data-act=dwhy]');
 }
@@ -1407,6 +1431,7 @@ function drillAnswer(i) {
 function drillGo(v) {
   const d = drill;
   if (!d || v < 0 || v > d.list.length) return;
+  notesFlush();
   d.why = false;
   if (v === d.list.length) d.end = true; else d.pos = v;
   renderDrill();
@@ -1457,13 +1482,20 @@ function showStudent(id) {
   });
 }
 
+// ---------- โน้ตของฉัน ----------
+function showNotes() {
+  document.title = `โน้ตของฉัน | ${SITE}`;
+  notesPage(app);
+  scrollTo(0, 0);
+}
+
 // ---------- เส้นทาง ----------
-const TABS = [['#', 'ฝึกทำ', 't1', 'home'], ['#exam', 'สอบจำลอง', 't2', 'exam'], ['#stats', 'สถิติ', 't3', 'stats']];
+const TABS = [['#', 'ฝึกทำ', 't1', 'home'], ['#exam', 'สอบจำลอง', 't2', 'exam'], ['#stats', 'สถิติ', 't3', 'stats'], ['#notes', 'โน้ต', 't4', 'notes']];
 // แถบเมนูแสดงเฉพาะหน้าระดับบนสุด ซ่อนระหว่างทำข้อ ระหว่างสอบ และหน้าผลสอบ
 function renderTabs(h) {
   const el = $('tabs');
   const hidden = !inApp() || /^#(s[1-8]|drill|result|student)/.test(h) || (h === '#exam' && !!store.x);
-  const active = h === '#exam' ? 'exam' : /^#stats/.test(h) ? 'stats' : h === '#people' ? '' : 'home';
+  const active = h === '#exam' ? 'exam' : /^#stats/.test(h) ? 'stats' : h === '#notes' ? 'notes' : h === '#people' ? '' : 'home';
   el.hidden = hidden;
   document.body.classList.toggle('tabbed', !hidden);
   el.innerHTML = hidden ? '' : TABS.map(([href, label, icon, key]) =>
@@ -1473,6 +1505,7 @@ function renderTabs(h) {
 function route() {
   markTime();
   if (dlg.open) dlg.close();
+  notesFlush(); // เปลี่ยนหน้า ส่งโน้ตที่ค้างไว้ก่อน
   const h = location.hash;
   if (!runningNow()) hideWarn();
   renderHeader();
@@ -1488,6 +1521,7 @@ function route() {
   if (h === '#result') return showResult();
   if (h === '#drill') return showDrill();
   if (h === '#stats') return showStats();
+  if (h === '#notes') return showNotes();
   if ((m = h.match(/^#stats\/([1-8])$/))) return showStatsSub(Number(m[1]));
   if (h === '#student') return showStudent(0);
   if ((m = h.match(/^#student\/([1-8])$/))) return showStudent(Number(m[1]));
@@ -1514,6 +1548,7 @@ const actions = {
   unmix: () => unmix(),
   pick() { confirming = ''; setNo = Math.floor(progress(subject).i / SET); dlg.showModal(); drawPicker(); dlg.scrollTop = 0; },
   close: () => dlg.close(),
+  leave: () => navTo('#'),
   set(v) { setNo = v; drawPicker(); refocus(`[data-act=set][data-v="${v}"]`); },
   wipeask(_, btn) { confirming = btn.dataset.w; drawPicker(); refocus(`[data-w=${confirming}] [data-act=keep]`); },
   keep() { const w = confirming; confirming = ''; drawPicker(); refocus(`[data-w=${w}] [data-act=wipeask]`); },
@@ -1570,8 +1605,19 @@ const actions = {
     navTo('#student');
   },
 };
+// ออกจากห้องสอบกลางคัน ถามก่อน เพราะเวลายังเดินต่อ
+function askLeave() {
+  const x = store.x;
+  dlg.innerHTML = `<div class="leave"><img class="face" src="img/bunny-oops.svg" alt="">
+    <h2>ออกจากห้องสอบไหม</h2>
+    <p>${x.end ? 'คำตอบที่ทำไว้ยังอยู่ แต่นาฬิกาจะเดินต่อจนหมดเวลา' : 'ผลวิชาที่ส่งแล้วยังอยู่ กลับมาสอบวิชาต่อไปได้จากหน้าแรก'}</p>
+    <button type="button" class="btn main" data-act="close">สอบต่อ</button>
+    <button type="button" class="btn" data-act="leave">ไปหน้าแรก</button></div>`;
+  dlg.showModal();
+}
 document.addEventListener('click', e => {
   if (e.target === dlg) return dlg.close();
+  if (runningNow() && e.target.closest('#home')) { e.preventDefault(); return askLeave(); }
   const b = e.target.closest('[data-act]');
   if (b && !b.disabled) actions[b.dataset.act](Number(b.dataset.v), b);
 });
@@ -1628,6 +1674,9 @@ document.addEventListener('toggle', e => {
   if (e.target.classList?.contains('rgroup') && e.target.open) fillGroup(e.target);
 }, true);
 
+notesInit({
+  key: KEY, subjects: SUBJECTS, topicOf: (sid, n) => cache.get(sid)?.items[n]?.t ?? '', openItem,
+});
 addEventListener('hashchange', route);
 // LINE ในตัวเบราว์เซอร์บล็อกการเข้าสู่ระบบด้วย Google จึงเปิดหน้านี้ในเบราว์เซอร์ภายนอกก่อน
 const url = new URL(location.href);
