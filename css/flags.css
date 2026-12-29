@@ -1,0 +1,37 @@
+/* ปักธงข้อ: ปุ่มข้างเลขข้อ มุมส้มในแผงเลือกข้อ และหน้าข้อที่ปักธงไว้ ใช้ตัวแปรสีของ style.css เท่านั้น */
+
+/* ปุ่มปักธง ปิดเป็นกรอบส้ม เปิดเป็นพื้นส้ม */
+.flagbtn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:4px 14px;border:2px solid var(--carrot);border-radius:999px;background:var(--paper);color:var(--text);font:600 16px/1.3 var(--display);white-space:nowrap}
+.flagbtn svg{width:20px;height:20px;color:var(--carrot)}
+.flagbtn[aria-pressed=true]{background:var(--carrot);color:var(--oncarrot)}
+.flagbtn[aria-pressed=true] svg{color:var(--oncarrot)}
+.qn .flagbtn{align-self:center}
+.after .flagbtn{margin-top:0}
+.ritem .flagbtn{margin-top:10px}
+
+/* มุมส้มบนช่องข้อที่ปักธงไว้ */
+.dots [data-flag]::after{content:"";position:absolute;z-index:2;top:calc(50% - 19px);right:max(0px,calc(50% - 19px));width:0;height:0;border-style:solid;border-width:0 10px 10px 0;border-color:transparent var(--carrot) transparent transparent;pointer-events:none}
+@media(max-width:400px){.dots [data-flag]::after{top:calc(50% - 16px)}}
+
+/* หน้าข้อที่ปักธงไว้ แบ่งตามวิชา วิชาที่มีธงเปิดอยู่ก่อน */
+.flags .lead{margin:0 0 6px}
+.fgroup{margin-top:14px;border-bottom:1.5px solid var(--line)}
+.fgroup > summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:56px;padding:6px 0;font:600 18px/1.4 var(--display);color:var(--text);cursor:pointer}
+.fgroup > summary::-webkit-details-marker{display:none}
+.fgroup > summary .tile{width:44px;height:44px;border-radius:14px}
+.fgroup > summary .tile svg{width:28px;height:28px}
+.fgroup > summary b{font:700 19px/1.4 var(--display);color:var(--ct)}
+.fgroup > summary small{font:600 16px/1.4 var(--display);color:var(--soft)}
+.fdrill{margin:4px 0 12px}
+.fdrill .btn{min-height:48px}
+.flist{display:grid;gap:10px;margin:0 0 18px;padding:0;list-style:none}
+.frow{padding:14px 16px;border:2px solid var(--line);border-radius:20px;background:var(--paper)}
+.fhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 6px;font-size:15px;color:var(--soft)}
+.fhead b{font:700 17px/1.3 var(--display);color:var(--ct)}
+/* เรื่องข้อสอบแสดงไม่เกินสองบรรทัด ที่เหลือซ่อน */
+.fstem{margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:16px;line-height:1.75}
+.facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.facts .btn{min-height:44px;padding-inline:16px}
+.fempty{margin:24px auto 0}
+.fempty .btn{margin-top:12px}
+.fmsg{margin:10px 0 0}

@@ -1,6 +1,7 @@
 // สถิติคำตอบ: ฟังก์ชันล้วน ไม่แตะ DOM ใช้ทั้งในเบราว์เซอร์และในการทดสอบ node
 // โครงข้อมูล st = {v: 1, q: {s1: {"12": [ทำ, ผิด, ตอบผิดครั้งล่าสุด, ถูกครั้งล่าสุด]}}, x: [ผลสอบ]}
 // และ r: {s1: [{t, no, done, right}]} รอบที่จบแล้วของโหมดฝึก กับ p: {s1: ความคืบหน้ารอบปัจจุบัน} ดู progress.js
+// f: {s1: {"12": [ปักธงไหม 0 หรือ 1, เวลาที่เปลี่ยนล่าสุด ms]}} ปักธงแล้วเอาออกก็เก็บไว้ (0) เพื่อให้รวมสองเครื่องได้ถูก
 // คีย์ "12" คือลำดับข้อจาก 0 (ข้อ 13 ในหน้าจอ) ตอบผิดครั้งล่าสุด -1 คือไม่ได้ตอบหรือไม่เคยผิด
 import {cleanProgressMap, cleanRounds, lostRound, mergeProgress, mergeRounds} from './progress.js';
 
@@ -9,7 +10,7 @@ export const MIN_AREA = 5;     // ต้องตอบอย่างน้อ�
 export const PASS_PCT = 60;
 export const X_MAX = 50;
 
-export const emptyStats = () => ({v: 1, q: {}, x: [], r: {}, p: {}});
+export const emptyStats = () => ({v: 1, q: {}, x: [], r: {}, p: {}, f: {}});
 
 // ผลสอบหนึ่งครั้ง {t, id, n, ok, sec, by: {วิชา: [ถูก, ข้อ, [[ถูก, ข้อ] ต่อหมวด]]}, src, b} รุ่นเก่าไม่มีหมวด src และ b
 const BKEYS = ['n', 'blank', 'out', 'med', 'fast', 'fastOk', 'slow', 'chg', 'wr', 'rw', 'ww'];
@@ -53,6 +54,16 @@ export function clean(obj) {
     if (rounds.length) out.r['s' + id] = rounds;
   }
   out.p = cleanProgressMap(obj.p, 's');
+  if (obj.f && typeof obj.f === 'object') {
+    for (const [sk, bag] of Object.entries(obj.f)) {
+      if (!/^s[1-8]$/.test(sk) || !bag || typeof bag !== 'object') continue;
+      for (const [k, e] of Object.entries(bag)) {
+        if (!/^\d{1,3}$/.test(k) || Number(k) >= 500 || !Array.isArray(e) || e.length !== 2) continue;
+        if ((e[0] !== 0 && e[0] !== 1) || !Number.isFinite(e[1]) || e[1] < 0) continue;
+        (out.f[sk] ||= {})[k] = [e[0], Math.trunc(e[1])];
+      }
+    }
+  }
   return out;
 }
 
@@ -64,6 +75,14 @@ export function mergeStats(a, b) {
     for (const k of new Set([...Object.keys(ka), ...Object.keys(kb)])) {
       const ea = ka[k], eb = kb[k];
       bag[k] = !eb ? ea.slice() : !ea ? eb.slice() : (eb[0] > ea[0] ? eb.slice() : ea.slice());
+    }
+  }
+  for (const sk of new Set([...Object.keys(A.f), ...Object.keys(B.f)])) {
+    // ธงของข้อเดียวกัน ฝั่งที่เปลี่ยนทีหลังชนะ เวลาเท่ากันเลือกของ a
+    const fa = A.f[sk] || {}, fb = B.f[sk] || {}, bag = (out.f[sk] = {});
+    for (const k of new Set([...Object.keys(fa), ...Object.keys(fb)])) {
+      const ea = fa[k], eb = fb[k];
+      bag[k] = !eb ? ea.slice() : !ea ? eb.slice() : (eb[1] > ea[1] ? eb.slice() : ea.slice());
     }
   }
   const seen = new Map();
@@ -95,6 +114,23 @@ export function addExam(st, rec) {
 }
 
 const areaOf = (map, n) => map.charCodeAt(n) - 48;
+
+// ปักธงหรือเอาธงออกของข้อ n ในวิชา id เวลาใหม่กว่าครั้งก่อนเสมอ เพื่อให้เครื่องอื่นรับค่านี้ทับของเก่าได้
+export function setFlag(st, id, n, on, now = Date.now()) {
+  const bag = ((st.f ||= {})['s' + id] ||= {});
+  const prev = bag[n];
+  bag[n] = [on ? 1 : 0, Math.max(now, (prev?.[1] ?? 0) + 1)];
+  return st;
+}
+// ข้อ n ของวิชา id ปักธงอยู่หรือไม่
+export const isFlagged = (st, id, n) => st.f?.['s' + id]?.[n]?.[0] === 1;
+// เลขข้อของวิชา id ที่ปักธงอยู่ เรียงจากปักล่าสุดก่อน
+export function flagList(st, id) {
+  return Object.entries(st.f?.['s' + id] || {})
+    .filter(([, e]) => e[0] === 1)
+    .sort((p, q) => (q[1][1] - p[1][1]) || (Number(p[0]) - Number(q[0])))
+    .map(([k]) => Number(k));
+}
 
 // สรุปของวิชา id: ตอบไปกี่ข้อ ถูกกี่ข้อ (ดูคำตอบล่าสุด) และยังตอบผิดอยู่กี่ข้อ
 export function summary(st, id) {

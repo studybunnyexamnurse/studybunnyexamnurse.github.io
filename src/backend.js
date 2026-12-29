@@ -160,20 +160,20 @@ export async function approve(emails) {
   }
 }
 
-// ยกเลิกสิทธิ์: ลบสิทธิ์กับการเข้าใช้ในชุดเดียวกันก่อน แล้วลบสถิติและโน้ตทีละเอกสาร
-// permission-denied แปลว่ากฎใหม่ยังไม่ได้เผยแพร่ ข้ามไป ส่วนความล้มเหลวอื่นโยน code 'cleanup'
-// เมื่อได้ 'cleanup' สิทธิ์ถูกยกเลิกแล้ว แต่ข้อมูลบางส่วนยังลบไม่หมด เรียกซ้ำได้
+// ยกเลิกสิทธิ์: ลบสิทธิ์กับการเข้าใช้ในชุดเดียวกันก่อน แล้วลบสถิติ
+// ถ้าลบสถิติไม่สำเร็จ โยน code 'cleanup' สิทธิ์ถูกยกเลิกแล้ว เรียกซ้ำเพื่อลบสถิติได้
 export async function revoke(email) {
   const e = norm(email);
   const batch = writeBatch(db);
   batch.delete(doc(db, 'allow', e));
   batch.delete(doc(db, 'seen', e));
   await batch.commit();
-  const refs = [doc(db, 'stats', e)];
-  for (let id = 1; id <= SUBJECTS; id++) refs.push(notesRef(e, id));
-  const results = await Promise.allSettled(refs.map(ref => deleteDoc(ref)));
-  const bad = results.find(r => r.status === 'rejected' && r.reason?.code !== 'permission-denied');
-  if (bad) throw Object.assign(new Error('ยกเลิกสิทธิ์แล้ว แต่ลบสถิติหรือโน้ตไม่ครบ'), {code: 'cleanup', cause: bad.reason});
+  try {
+    await deleteDoc(doc(db, 'stats', e));
+  } catch (cause) {
+    if (cause?.code === 'permission-denied') return; // ยังไม่ได้เผยแพร่กฎใหม่ จึงไม่มีสถิติในบัญชีให้ลบ
+    throw Object.assign(new Error('ยกเลิกสิทธิ์แล้ว แต่ลบสถิติไม่ครบ'), {code: 'cleanup', cause});
+  }
 }
 
 export function decline(email) {
@@ -200,9 +200,3 @@ function mergeJson(ref, build) {
 const statsRef = email => doc(db, 'stats', norm(email));
 export const loadStats = async email => parseJson(await getDoc(statsRef(email)));
 export const saveStats = (email, build) => mergeJson(statsRef(email), build);
-
-// ---------- โน้ต (อ่านได้เฉพาะเจ้าของบัญชี อาจารย์ลบได้แต่อ่านไม่ได้) ----------
-// notes/{อีเมล}/subjects/s{วิชา} = {at, json} โดย json เป็นข้อความ JSON ของ {"ข้อ": {x, t}}
-const notesRef = (email, id) => doc(db, 'notes', norm(email), 'subjects', `s${id}`);
-export const loadNotes = async (email, id) => parseJson(await getDoc(notesRef(email, id)));
-export const saveNotes = (email, id, build) => mergeJson(notesRef(email, id), build);

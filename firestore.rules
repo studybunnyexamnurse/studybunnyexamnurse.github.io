@@ -49,18 +49,6 @@ service cloud.firestore {
         && request.resource.data.json is string
         && request.resource.data.json.size() <= 400000;
     }
-    // โน้ตของนักศึกษา: เจ้าของบัญชีเท่านั้นที่อ่านและเขียนได้ อาจารย์ลบได้ (ตอนยกเลิกสิทธิ์) แต่อ่านไม่ได้
-    match /notes/{e}/subjects/{sid} {
-      allow get: if e == me() && (isApproved() || isOwner()) && sid.matches('s[1-8]');
-      allow delete: if sid.matches('s[1-8]') && ((e == me() && isApproved()) || isOwner());
-      allow list: if e == me() && (isApproved() || isOwner());
-      allow create, update: if e == me() && (isApproved() || isOwner()) && sid.matches('s[1-8]')
-        && request.resource.data.keys().hasOnly(['at', 'json'])
-        && request.resource.data.keys().hasAll(['at', 'json'])
-        && request.resource.data.at == request.time
-        && request.resource.data.json is string
-        && request.resource.data.json.size() <= 300000;
-    }
     match /exams/{id} {
       allow get: if isApproved() || isOwner();
       allow write: if isOwner();

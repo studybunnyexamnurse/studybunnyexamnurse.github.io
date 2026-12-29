@@ -5,14 +5,11 @@ import {
 import {AREAS} from './areas.js';
 import {mountBunny} from './bunny.js';
 import {
-  MIN_AREA, MIN_SUBJECT, PASS_PCT, addExam, areaDrill, areaSummary, clean, emptyStats, mergeStats, radarHtml, recordItem,
-  summary, wrongDrill, wrongItems,
+  MIN_AREA, MIN_SUBJECT, PASS_PCT, addExam, areaDrill, areaSummary, clean, emptyStats, flagList, isFlagged, mergeStats, radarHtml,
+  recordItem, setFlag, summary, wrongDrill, wrongItems,
 } from './stats.js';
 import {newSeed, optOrder, order} from './shuffle.js';
 import {cleanProgressMap, fresh, lostRound, mergeProgress, mergeRounds, nextRound, tally} from './progress.js';
-import {
-  notesCard, notesFlush, notesInit, notesMarks, notesPage, notesStart, notesStop,
-} from './notes.js';
 import {
   FAST_SEC, MINUTES, SLOW_SEC, addTime, answer as setAnswer, areaScore, blanks, dueWarning, examOrder, examRecord, finished,
   firstBlank, newSession, passOk, pickSession, remaining, stamp, startSection, submitSection, sumBehaviour, timeUp, toggleFlag, totals,
@@ -155,7 +152,7 @@ function showHome() {
         <span class="state">${done ? `รอบที่ ${no} ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : no > 1 ? `รอบที่ ${no} ยังไม่ได้เริ่ม` : 'ยังไม่ได้เริ่ม'}</span>
         ${segs(id)}</span></a></li>`;
     }).join('')}</ul>
-    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''} เว็บไม่แสดงโน้ตของคุณให้อาจารย์หรือคนอื่นเห็น</p>
+    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''}</p>
   </div>`;
   mountBunny(app.querySelector('img.bunny'));
 }
@@ -199,7 +196,7 @@ async function openSubject(id) {
   if (stale()) return; // ผู้ใช้เปลี่ยนหน้าไประหว่างโหลด
   pullProgress(); // วิชานี้ยังไม่เปิด รับความคืบหน้าล่าสุดจากบัญชีได้
   subject = id; data = cache.get(id); store.last = id; confirming = ''; save();
-  if (openAt?.sid === id) { // มาจากหน้าโน้ต หาตำแหน่งหลังรับลำดับล่าสุดแล้ว
+  if (openAt?.sid === id) { // มาจากหน้าปักธง หาตำแหน่งหลังรับลำดับล่าสุดแล้ว
     progress(id).i = orderOf(progress(id).sh).indexOf(openAt.n);
     if (remoteOk) { touch(id); statsDirty = true; }
     save();
@@ -274,7 +271,7 @@ function render(just = false) {
     <div class="where"><span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${subject}"/></svg></span><span>${esc(SUBJECTS[subject - 1])}</span></span><span>รอบที่ ${p.no} ทำแล้ว ${c.done} จาก ${TOTAL}${c.done ? ` ถูก ${c.right} ข้อ` : ''}</span></div>
     ${mixHtml(p)}
     <div class="bar" aria-hidden="true"><i style="--f:${setDone(p, sn)}%"></i></div>
-    <div class="ask"><p class="qn"><span class="num">ข้อ ${pos + 1}</span><span class="setno">ชุด ${sn + 1}</span>${p.sh ? `<span class="setno">รหัสข้อ ${n + 1}</span>` : ''}</p><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
+    <div class="ask"><p class="qn"><span class="num">ข้อ ${pos + 1}</span>${flagBtn(subject, n)}<span class="setno">ชุด ${sn + 1}</span>${p.sh ? `<span class="setno">รหัสข้อ ${n + 1}</span>` : ''}</p><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
     <div class="opts">${oo.map((i, slot) => {
       const ok = done && i === q.a, no = done && i === ans && !ok;
       const mark = ok ? (ans === i ? 'คุณตอบถูก' : 'คำตอบที่ถูก') : no ? 'คุณตอบข้อนี้' : '';
@@ -285,7 +282,6 @@ function render(just = false) {
     ${done ? `<div class="after">
       <button type="button" class="btn ${showWhy ? '' : 'main'}" data-act="why" aria-expanded="${showWhy}">${showWhy ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button>
       <button type="button" class="btn" data-act="redo">ทำข้อนี้ใหม่</button></div>` : ''}
-    ${notesCard(subject, currentItem(), false)}
     ${done && showWhy ? whyHtml(q, data.refs, 'why', oo) : ''}
     ${c.done === TOTAL ? `<section class="fin"><h2>รอบที่ ${p.no} ทำครบ ${TOTAL} ข้อแล้ว</h2><p>ถูก ${c.right} ข้อ คิดเป็น ${Math.round(c.right * 100 / TOTAL)}%</p>
       <div class="reset" data-w="fin">${roundHtml('fin')}</div></section>` : ''}
@@ -294,31 +290,33 @@ function render(just = false) {
       <button type="button" class="btn" data-act="pick">เลือกข้อ</button>
       <button type="button" class="btn main" data-act="go" data-v="${pos + 1}" ${pos < TOTAL - 1 ? '' : 'disabled'}>ถัดไป</button>
     </nav></div>
-    <aside class="side" aria-label="เลือกข้อ">${notesCard(subject, currentItem(), true)}${pickerHtml()}</aside></div>`;
+    <aside class="side" aria-label="เลือกข้อ">${pickerHtml()}</aside></div>`;
 }
 
 // ---------- แผ่นเลือกข้อ (ด้านข้างบนจอกว้าง หน้าต่างบนมือถือ) ----------
 function pickerHtml() {
-  const p = progress(subject), ord = orderOf(p.sh), marks = notesMarks(subject); // เลขที่เห็นคือตำแหน่งในลำดับ
+  const p = progress(subject), ord = orderOf(p.sh); // เลขที่เห็นคือตำแหน่งในลำดับ
   const todo = find(j => p.a[ord[j]] === undefined, p.i + 1), miss = find(j => p.a[ord[j]] !== undefined && !isRight(p, ord[j]), p.i + 1);
+  const flag = find(j => isFlagged(st, subject, ord[j]), p.i + 1); // ข้อที่ปักธงถัดไปจากตำแหน่งนี้ ใช้ตำแหน่งไม่ใช่เลขข้อ
   return `<div class="pick"><h2>เลือกข้อ</h2>
     ${mixHtml(p)}
     <form><input name="n" type="number" inputmode="numeric" min="1" max="${TOTAL}" required placeholder="เลขข้อ 1 ถึง ${TOTAL}" aria-label="เลขข้อ"><button class="btn">ไป</button></form>
     <div class="quick">
       <button type="button" class="btn" data-act="go" data-v="${todo}" ${todo < 0 ? 'disabled' : ''}>ข้อที่ยังไม่ทำ</button>
-      <button type="button" class="btn" data-act="go" data-v="${miss}" ${miss < 0 ? 'disabled' : ''}>ข้อที่ตอบผิด</button></div>
+      <button type="button" class="btn" data-act="go" data-v="${miss}" ${miss < 0 ? 'disabled' : ''}>ข้อที่ตอบผิด</button>
+      <button type="button" class="btn" data-act="go" data-v="${flag}" ${flag < 0 ? 'disabled' : ''}>ข้อที่ปักธง</button></div>
     <div class="sets" role="group" aria-label="ชุดข้อสอบ">${[0, 1, 2, 3, 4].map(s =>
       `<button type="button" data-act="set" data-v="${s}" aria-pressed="${s === setNo}">ชุด ${s + 1}</button>`).join('')}</div>
     <div class="dots" data-sid="${subject}">${Array.from({length: SET}, (_, j) => {
-      const pos = setNo * SET + j, n = ord[pos], d = p.a[n] !== undefined, r = isRight(p, n), noted = !!marks[n]?.x;
-      return `<button type="button" data-act="go" data-v="${pos}" class="${d ? (r ? 'g' : 'r') : ''}" data-n="${n}" ${noted ? 'data-note' : ''} ${pos === p.i ? 'aria-current="true"' : ''}
-        aria-label="ข้อ ${pos + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}${noted ? ' มีโน้ต' : ''}">${pos + 1}</button>`;
+      const pos = setNo * SET + j, n = ord[pos], d = p.a[n] !== undefined, r = isRight(p, n), flagged = isFlagged(st, subject, n);
+      return `<button type="button" data-act="go" data-v="${pos}" class="${d ? (r ? 'g' : 'r') : ''}" data-n="${n}" ${flagged ? 'data-flag' : ''} ${pos === p.i ? 'aria-current="true"' : ''}
+        aria-label="ข้อ ${pos + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}${flagged ? ' ปักธง' : ''}">${pos + 1}</button>`;
     }).join('')}</div>
-    <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด มุมส้มคือมีโน้ต</p>
+    <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด มุมส้มคือปักธงไว้</p>
     <div class="reset" data-w="pick">${roundHtml('pick')}</div></div>`;
 }
 function drawPicker() {
-  const pick = app.querySelector('.side .pick'); // การ์ดโน้ตที่อยู่เหนือแผงต้องไม่หาย
+  const pick = app.querySelector('.side .pick');
   if (pick) pick.outerHTML = pickerHtml();
   const fin = app.querySelector('.fin .reset');
   if (fin) fin.innerHTML = roundHtml('fin');
@@ -333,13 +331,13 @@ function openDlg(label, html) {
 }
 const refocus = act => (dlg.open ? dlg : app).querySelector(act)?.focus({preventScroll: true});
 
-// ข้อปัจจุบันที่ใช้เก็บโน้ต ดัชนีในวิชา 0 ถึง 499 ในแบบฝึกคือข้อในรายการฝึก
+// ข้อปัจจุบันเป็นดัชนีในวิชา 0 ถึง 499 ในแบบฝึกคือข้อในรายการฝึก
 const currentItem = () => {
   if (location.hash === '#drill' && drill) return drill.list[drill.pos];
   const p = progress(subject);
   return orderOf(p.sh)[p.i];
 };
-// เปิดข้อจากหน้าโน้ต จำเลขข้อไว้ก่อน ตำแหน่งขึ้นกับลำดับซึ่งอาจเปลี่ยนจากเครื่องอื่น openSubject จึงเป็นคนคำนวณ
+// เปิดข้อจากหน้าปักธง จำเลขข้อไว้ก่อน ตำแหน่งขึ้นกับลำดับซึ่งอาจเปลี่ยนจากเครื่องอื่น openSubject จึงเป็นคนคำนวณ
 let openAt = null;
 function openItem(sid, n) {
   openAt = {sid, n};
@@ -348,7 +346,6 @@ function openItem(sid, n) {
 // ไปที่ตำแหน่ง pos ในลำดับปัจจุบัน
 function go(pos) {
   if (!(pos >= 0 && pos < TOTAL)) return;
-  notesFlush();
   const p = progress(subject);
   p.i = pos;
   // ตำแหน่งนับเป็นการเปลี่ยนแปลงเมื่อรับข้อมูลจากบัญชีแล้วเท่านั้น เครื่องที่ข้อมูลเก่าจะไม่ทับลำดับของอีกเครื่อง
@@ -477,7 +474,7 @@ async function checkAccess() {
   const lv = await fetchLevel();
   if (g !== gen) return;
   level = lv;
-  if (inApp()) { loadProgress(email); startStats(email, g); notesStart(email); }
+  if (inApp()) { loadProgress(email); startStats(email, g); }
   if (level === 'approved' && !visitNoted.has(email)) { // นับครั้งเดียวต่อการเปิดหน้าหนึ่งครั้ง ไม่นับซ้ำตอนกดตรวจอีกครั้ง
     visitNoted.add(email);
     noteVisit(email).catch(() => {});
@@ -487,7 +484,9 @@ async function checkAccess() {
 
 function onAccount(user) {
   if (statsDirty && statsOwner) uploadNow(); // ส่งสถิติของบัญชีเดิมก่อนเปลี่ยนบัญชี
-  notesStop(); // ส่งโน้ตที่ค้างของบัญชีเดิมก่อนเปลี่ยนบัญชี
+  if (user) { // ลบข้อมูลเก่าที่ไม่ใช้แล้วของบัญชีนี้ในเครื่อง ทุกครั้งที่เข้าสู่ระบบ
+    try { localStorage.removeItem(`${KEY}.nt:${user.email}`); } catch {}
+  }
   gen++;
   who = user;
   gateMsg = '';
@@ -513,11 +512,11 @@ async function signInNow(btn) {
   }
 }
 
-// ส่งสถิติและโน้ตที่ค้างก่อนออก รอไม่เกิน 3 วินาที ที่ส่งไม่ทันยังอยู่ในเครื่อง
+// ส่งสถิติที่ค้างก่อนออก รอไม่เกิน 3 วินาที ที่ส่งไม่ทันยังอยู่ในเครื่อง
 async function signOutNow(btn) {
   if (btn) btn.disabled = true;
   try {
-    await Promise.race([Promise.allSettled([uploadNow(), notesFlush()]), new Promise(done => setTimeout(done, 3000))]);
+    await Promise.race([Promise.allSettled([uploadNow()]), new Promise(done => setTimeout(done, 3000))]);
     await signOut();
   }
   catch { gateMsg = 'ออกจากระบบไม่สำเร็จ ลองอีกครั้ง'; route(); }
@@ -725,7 +724,7 @@ function seedFromProgress() {
 // เทียบค่าแบบไม่สนลำดับคีย์ ใช้ดูว่าต้องส่งขึ้นบัญชีหรือไม่
 const canon = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
-const redrawStats = () => { if (location.hash.startsWith('#stats')) route(); };
+const redrawStats = () => { if (location.hash.startsWith('#stats') || location.hash === '#flags') route(); };
 
 // บันทึกว่าความคืบหน้าของวิชาเปลี่ยน แล้วคัดลอกลงสถิติเพื่อส่งขึ้นบัญชี
 function touch(id) {
@@ -751,7 +750,6 @@ function pullProgress() {
 }
 // วิชาที่เปิดอยู่เริ่มรอบใหม่ไปแล้วในเครื่องหรือแท็บอื่น เปิดรอบนั้นแทน
 function newerRound(p) {
-  notesFlush();
   store.s[subject] = mergeProgress(p, null);
   setNo = Math.floor(p.i / SET); showWhy = false; confirming = '';
   if (dlg.open) dlg.close();
@@ -868,12 +866,12 @@ const runningNow = () => !!store.x && location.hash === '#exam';
 const leftHtml = x => (x.end ? `<span>เหลือเวลา</span> <span class="clock" data-clock>${mmss(remaining(x, Date.now()))}</span>` : x.k ? '<span>พักระหว่างวิชา</span>' : '');
 const examBanner = () => `<div class="xbanner"><p><span>กำลังสอบอยู่</span> ${leftHtml(store.x)}</p>
     <a class="btn main" href="#exam">กลับไปสอบ</a></div>`;
-// หน้าที่มีเฉลยหรือโน้ต เปิดไม่ได้จนกว่าจะส่งข้อสอบ รวมช่วงพักระหว่างวิชา
-const blocked = () => !!store.x && /^#(s[1-8]$|drill|stats|student|notes|result)/.test(location.hash);
+// หน้าที่มีเฉลย เปิดไม่ได้จนกว่าจะส่งข้อสอบ รวมช่วงพักระหว่างวิชา
+const blocked = () => !!store.x && /^#(s[1-8]$|drill|stats|student|flags|result)/.test(location.hash);
 function showBlocked() {
   document.title = `กำลังสอบอยู่ | ${SITE}`;
   app.innerHTML = `<div class="msg"><div class="mcard xblock"><img class="face" src="img/bunny.svg" alt="">
-    <p><strong>กำลังสอบอยู่ เฉลยและโน้ตจะเปิดได้หลังส่งข้อสอบ</strong></p>
+    <p><strong>กำลังสอบอยู่ เฉลยจะเปิดได้หลังส่งข้อสอบ</strong></p>
     <p class="xleft">${leftHtml(store.x)}</p>
     <a class="btn main" href="#exam">กลับไปสอบ</a></div></div>`;
   scrollTo(0, 0);
@@ -1305,7 +1303,7 @@ function fillGroup(det) {
     return `<details class="ritem">
       <summary><b>ข้อ ${p + 1}</b><span class="stem1">${esc(q.s)}</span>
         <em class="rt ${right ? 'ok' : 'no'}">${tag}</em>${flag ? '<em class="rt flag">ปักธง</em>' : ''}</summary>
-      <div class="rbody"><p class="stem">${esc(q.s)}</p>
+      <div class="rbody"><p class="stem">${esc(q.s)}</p>${flagBtn(sec.id, n)}
         <p class="sm">รหัสข้อ ${n + 1} ${how}</p>
         <ol class="ropts">${ord.map((i, d) => `<li class="${i === q.a ? 'ok' : i === a ? 'no' : ''}">
           <span class="bub"><i>${LETTERS[d]}</i></span><span class="txt">${esc(q.o[i])}
@@ -1485,13 +1483,15 @@ function showStatsSub(id) {
 }
 
 // ---------- ฝึก (ไม่กระทบความคืบหน้าของโหมดฝึก) ----------
+const FLAG_DRILL = 50; // ฝึกข้อที่ปักธงได้ครั้งละไม่เกินนี้
+const flagDrill = id => flagList(st, id).slice(0, FLAG_DRILL);
 function startDrill(kind, id, area) {
-  const list = kind === 'wrong' ? wrongDrill(st, id) : areaDrill(st, id, AREAS[id].map, area);
+  const list = kind === 'wrong' ? wrongDrill(st, id) : kind === 'flag' ? flagDrill(id) : areaDrill(st, id, AREAS[id].map, area);
   if (!list.length) return;
   drill = {kind, id, area, list, seed: newSeed(), pos: 0, ans: {}, end: false, why: false};
   navTo('#drill');
 }
-const drillTitle = d => d.kind === 'wrong' ? 'ฝึกข้อที่ผิด' : AREAS[d.id].names[d.area];
+const drillTitle = d => (d.kind === 'wrong' ? 'ฝึกข้อที่ผิด' : d.kind === 'flag' ? 'ฝึกข้อที่ปักธง' : AREAS[d.id].names[d.area]);
 function showDrill() {
   if (!drill) return navTo('#stats');
   withItems(drill.id, renderDrill);
@@ -1500,13 +1500,14 @@ function renderDrill() {
   const d = drill;
   if (!d) return navTo('#stats');
   const {items, refs} = cache.get(d.id), total = d.list.length, title = drillTitle(d);
+  const back = d.kind === 'flag' ? ['#flags', 'ดูข้อที่ปักธง', 'กลับไปข้อที่ปักธง'] : ['#stats', 'ดูสถิติ', 'กลับไปสถิติ'];
   document.title = `${title} | ${SITE}`;
   if (d.end) {
     const right = d.list.filter((n, p) => d.ans[p] !== undefined && d.ans[p] === items[n].a).length;
     app.innerHTML = pageWrap(`<div class="msg"><div class="mcard"><img class="face" src="img/bunny-happy.svg" alt="">
       <p><strong>ถูก ${right} จาก ${total} ข้อ</strong></p>
       <p>${esc(SUBJECTS[d.id - 1])} ${esc(title)}</p>
-      <a class="btn main" href="#stats">ดูสถิติ</a>
+      <a class="btn main" href="${back[0]}">${back[1]}</a>
       <button type="button" class="btn" data-act="dagain">ฝึกอีกชุด</button></div></div>`, 'drill');
     return;
   }
@@ -1515,7 +1516,7 @@ function renderDrill() {
   app.innerHTML = `<div class="room"><div class="work c${d.id}">
     <div class="where"><span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${d.id}"/></svg></span><span>${esc(SUBJECTS[d.id - 1])}</span></span><span>${esc(title)}</span></div>
     <div class="bar" aria-hidden="true"><i style="--f:${Math.round(p * 100 / total)}%"></i></div>
-    <div class="ask"><p class="qn"><span class="num">ข้อ ${p + 1}</span><span class="setno">จาก ${total} ข้อ ข้อที่ ${n + 1} ในวิชา</span></p>
+    <div class="ask"><p class="qn"><span class="num">ข้อ ${p + 1}</span>${flagBtn(d.id, n)}<span class="setno">จาก ${total} ข้อ ข้อที่ ${n + 1} ในวิชา</span></p>
       <h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
     <div class="opts">${oo.map((i, slot) => {
       const ok = done && i === q.a, no = done && i === ans && !ok;
@@ -1524,13 +1525,12 @@ function renderDrill() {
     }).join('')}</div>
     ${done ? feedbackHtml(q, ans, false, oo) + triedHtml(d.id, n) : ''}
     ${done ? `<div class="after"><button type="button" class="btn ${d.why ? '' : 'main'}" data-act="dwhy" aria-expanded="${d.why}">${d.why ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button></div>` : ''}
-    ${notesCard(d.id, currentItem(), false)}
     ${done && d.why ? whyHtml(q, refs, null, oo) : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="dgo" data-v="${p - 1}" ${p ? '' : 'disabled'}>ก่อนหน้า</button>
-      <a class="btn" href="#stats">กลับไปสถิติ</a>
+      <a class="btn" href="${back[0]}">${back[2]}</a>
       <button type="button" class="btn main" data-act="dgo" data-v="${p + 1}">${p < total - 1 ? 'ถัดไป' : 'ดูผล'}</button>
-    </nav></div><aside class="side" aria-label="โน้ต">${notesCard(d.id, currentItem(), true)}</aside></div>`;
+    </nav></div></div>`;
   if (!done) return;
   refocus('[data-act=dwhy]');
 }
@@ -1545,7 +1545,6 @@ function drillAnswer(i) {
 function drillGo(v) {
   const d = drill;
   if (!d || v < 0 || v > d.list.length) return;
-  notesFlush();
   d.why = false;
   if (v === d.list.length) d.end = true; else d.pos = v;
   renderDrill();
@@ -1554,8 +1553,8 @@ function drillGo(v) {
 function drillAgain() {
   const d = drill;
   if (!d) return navTo('#stats');
-  const list = d.kind === 'wrong' ? wrongDrill(st, d.id) : areaDrill(st, d.id, AREAS[d.id].map, d.area);
-  if (!list.length) return navTo('#stats');
+  const list = d.kind === 'wrong' ? wrongDrill(st, d.id) : d.kind === 'flag' ? flagDrill(d.id) : areaDrill(st, d.id, AREAS[d.id].map, d.area);
+  if (!list.length) return navTo(d.kind === 'flag' ? '#flags' : '#stats');
   drill = {...d, list, seed: newSeed(), pos: 0, ans: {}, end: false, why: false};
   renderDrill();
 }
@@ -1597,20 +1596,97 @@ function showStudent(id) {
   });
 }
 
-// ---------- โน้ตของฉัน ----------
-function showNotes() {
-  document.title = `โน้ตของฉัน | ${SITE}`;
-  notesPage(app);
+// ---------- ปักธงข้อ ----------
+// ปักธงหรือเอาธงออกของข้อ n ในวิชา sid เก็บในสถิติ ส่งขึ้นบัญชีตามรอบปกติ
+function setItemFlag(sid, n, on) {
+  pullLocal();
+  setFlag(st, sid, n, on, Date.now());
+  scheduleUpload();
+  paintFlag(sid, n);
+}
+const flagItem = (sid, n) => setItemFlag(sid, n, !isFlagged(st, sid, n));
+// ปุ่มปักธงของข้อ n ในวิชา sid ปิดเป็นกรอบ เปิดเป็นพื้นส้ม
+const flagBtn = (sid, n) => {
+  const on = isFlagged(st, sid, n);
+  return `<button type="button" class="flagbtn" data-act="flag" data-sid="${sid}" data-n="${n}" aria-pressed="${on}">
+    <svg aria-hidden="true"><use href="img/icons.svg#t4"/></svg><span>${on ? 'ปักธงแล้ว' : 'ปักธง'}</span></button>`;
+};
+// อัปเดตปุ่มและมุมของข้อนั้นในที่เดิม ไม่วาดหน้าใหม่ จึงไม่เสียเลื่อนจอ เฉลยที่เปิดอยู่ หรือโฟกัส
+function paintFlag(sid, n) {
+  const on = isFlagged(st, sid, n);
+  document.querySelectorAll(`[data-act="flag"][data-sid="${sid}"][data-n="${n}"]`).forEach(b => {
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('span').textContent = on ? 'ปักธงแล้ว' : 'ปักธง';
+  });
+  document.querySelectorAll(`.dots[data-sid="${sid}"] button[data-n="${n}"]`).forEach(b => {
+    b.toggleAttribute('data-flag', on);
+    const label = (b.getAttribute('aria-label') || '').replace(/ ปักธง$/, '');
+    b.setAttribute('aria-label', on ? `${label} ปักธง` : label);
+  });
+}
+// รายการข้อที่ปักธง ตอนนี้ไม่มีข้อให้แสดงเลย
+const flagsEmptyHtml = () => `<div class="mcard fempty"><img class="face" src="img/bunny-happy.svg" alt="">
+  <p>ยังไม่มีข้อที่ปักธง กดปุ่มปักธงข้างเลขข้อที่อยากกลับมาอ่าน</p>
+  <a class="btn main" href="#">ฝึกทำ</a></div>`;
+// หน้าข้อที่ปักธงไว้ แต่ละวิชาเป็นกล่องพับ วิชาแรกเปิดไว้ ข้อสอบโหลดเมื่อเปิดกล่องนั้น
+function showFlags() {
+  document.title = `ข้อที่ปักธงไว้ | ${SITE}`;
+  if (!statsReady) return app.innerHTML = loadingHtml('กำลังโหลดข้อที่ปักธง');
+  const groups = SUBJECTS.map((name, j) => ({id: j + 1, name, n: flagList(st, j + 1).length})).filter(g => g.n);
+  const list = groups.map((g, k) => `<details class="fgroup c${g.id}" data-sid="${g.id}" ${k ? '' : 'open'}>
+      <summary><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${g.id}"/></svg></span>
+        <b>${esc(g.name)}</b><small>${g.n} ข้อ</small></summary>
+      <div class="fdrill"><button type="button" class="btn main" data-act="fdrill" data-v="${g.id}">ฝึกข้อที่ปักธง</button></div>
+      <ul class="flist" aria-label="ข้อที่ปักธงของ${esc(g.name)}"></ul>
+    </details>`).join('');
+  app.innerHTML = pageWrap(`<h1>ข้อที่ปักธงไว้</h1>
+    ${groups.length ? `<p class="lead">กลับมาอ่านข้อที่ทำเครื่องหมายไว้ เรียงจากปักล่าสุด</p>${list}` : flagsEmptyHtml()}`, 'flags');
+  app.querySelectorAll('.fgroup[open]').forEach(fillFlagGroup);
   scrollTo(0, 0);
+}
+// เปิดกล่องของวิชาไหนก็โหลดข้อสอบของวิชานั้นตอนนั้น แล้วเติมรายการในที่เดิม
+function fillFlagGroup(det) {
+  const list = det.querySelector('.flist'), sid = Number(det.dataset.sid);
+  if (!list || list.dataset.done) return;
+  if (!cache.has(sid)) {
+    list.innerHTML = '<li class="empty">กำลังโหลดข้อสอบ</li>';
+    ensureItems(sid).then(() => { if (list.isConnected) fillFlagGroup(det); },
+      () => { if (list.isConnected) list.innerHTML = '<li class="pmsg" role="alert">โหลดข้อสอบไม่สำเร็จ ลองอีกครั้ง</li>'; });
+    return;
+  }
+  list.dataset.done = '1';
+  const {items} = cache.get(sid);
+  list.innerHTML = flagList(st, sid).map(n => {
+    const q = items[n];
+    return `<li class="frow">
+      <p class="fhead"><b>ข้อ ${n + 1}</b>${q.t ? `<span>${esc(q.t)}</span>` : ''}</p>
+      <p class="fstem">${esc(q.s)}</p>
+      <div class="facts">
+        <button type="button" class="btn main" data-act="fopen" data-sid="${sid}" data-v="${n}">เปิดข้อนี้</button>
+        <button type="button" class="btn" data-act="funflag" data-sid="${sid}" data-v="${n}">เอาธงออก</button>
+      </div></li>`;
+  }).join('');
+}
+// เอาธงออกแล้วเอาแถวนั้นออกทันที ถ้าวิชานั้นหมดธงก็ซ่อนกล่อง ถ้าไม่มีธงเลยแสดงหน้าว่าง
+function dropFlagRow(btn) {
+  const det = btn.closest('.fgroup'), row = btn.closest('.frow');
+  const next = row?.nextElementSibling?.querySelector('.btn') || row?.previousElementSibling?.querySelector('.btn');
+  row?.remove();
+  const sid = Number(det?.dataset.sid), left = flagList(st, sid).length;
+  if (det && left) det.querySelector('summary small').textContent = `${left} ข้อ`;
+  else det?.remove();
+  const page = app.querySelector('.spage.flags');
+  if (page && !page.querySelector('.fgroup')) page.insertAdjacentHTML('beforeend', flagsEmptyHtml());
+  (next || det?.querySelector('summary') || page?.querySelector('h1'))?.focus({preventScroll: true});
 }
 
 // ---------- เส้นทาง ----------
-const TABS = [['#', 'ฝึกทำ', 't1', 'home'], ['#exam', 'สอบจำลอง', 't2', 'exam'], ['#stats', 'สถิติ', 't3', 'stats'], ['#notes', 'โน้ต', 't4', 'notes']];
+const TABS = [['#', 'ฝึกทำ', 't1', 'home'], ['#exam', 'สอบจำลอง', 't2', 'exam'], ['#stats', 'สถิติ', 't3', 'stats'], ['#flags', 'ปักธง', 't4', 'flags']];
 // แถบเมนูแสดงเฉพาะหน้าระดับบนสุด ซ่อนระหว่างทำข้อ ระหว่างสอบ และหน้าผลสอบ
 function renderTabs(h) {
   const el = $('tabs');
   const hidden = !inApp() || /^#(s[1-8]|drill|result|student)/.test(h) || (h === '#exam' && !!store.x);
-  const active = h === '#exam' ? 'exam' : /^#stats/.test(h) ? 'stats' : h === '#notes' ? 'notes' : h === '#people' ? '' : 'home';
+  const active = h === '#exam' ? 'exam' : /^#stats/.test(h) ? 'stats' : h === '#flags' ? 'flags' : h === '#people' ? '' : 'home';
   el.hidden = hidden;
   document.body.classList.toggle('tabbed', !hidden);
   el.innerHTML = hidden ? '' : TABS.map(([href, label, icon, key]) =>
@@ -1620,7 +1696,6 @@ function renderTabs(h) {
 function route() {
   markTime();
   if (dlg.open) dlg.close();
-  notesFlush(); // เปลี่ยนหน้า ส่งโน้ตที่ค้างไว้ก่อน
   const h = location.hash;
   if (!runningNow()) hideWarn();
   renderHeader();
@@ -1638,7 +1713,7 @@ function route() {
   if (h === '#result') return showResult();
   if (h === '#drill') return showDrill();
   if (h === '#stats') return showStats();
-  if (h === '#notes') return showNotes();
+  if (h === '#flags') return showFlags();
   if ((m = h.match(/^#stats\/([1-8])$/))) return showStatsSub(Number(m[1]));
   if (h === '#student') return showStudent(0);
   if ((m = h.match(/^#student\/([1-8])$/))) return showStudent(Number(m[1]));
@@ -1703,6 +1778,16 @@ const actions = {
     app.querySelectorAll('[data-act=rfilter]').forEach((b, i) => b.setAttribute('aria-pressed', i === v));
   },
 
+  // ปักธงข้อ
+  flag(_, btn) { flagItem(Number(btn.dataset.sid), Number(btn.dataset.n)); },
+  fopen(_, btn) { openItem(Number(btn.dataset.sid), Number(btn.dataset.v)); },
+  funflag(_, btn) {
+    setItemFlag(Number(btn.dataset.sid), Number(btn.dataset.v), false);
+    dropFlagRow(btn);
+    toast('เอาธงออกแล้ว');
+  },
+  fdrill: v => startDrill('flag', v),
+
   // สถิติและการฝึก
   smode(v) { statMode = v ? 'exam' : 'all'; route(); refocus(`[data-act=smode][data-v="${v}"]`); },
   more() { statsMore += 10; route(); },
@@ -1761,11 +1846,13 @@ document.addEventListener('keydown', e => {
     if (/^[1-4]$/.test(e.key)) drillAnswer(optOrder(drill.seed, drill.list[drill.pos])[Number(e.key) - 1]);
     else if (e.key === 'ArrowRight') drillGo(drill.pos + 1);
     else if (e.key === 'ArrowLeft') drillGo(drill.pos - 1);
+    else if (e.key === 'f' || e.key === 'F') flagItem(drill.id, drill.list[drill.pos]);
     return;
   }
   if (!subject) return;
   if (e.key === 'ArrowRight') go(progress(subject).i + 1);
   else if (e.key === 'ArrowLeft') go(progress(subject).i - 1);
+  else if (e.key === 'f' || e.key === 'F') flagItem(subject, currentItem());
   else if (/^[1-4]$/.test(e.key)) { // เลข 1 ถึง 4 คือตัวเลือกตามที่เห็นจากบนลงล่าง
     const p = progress(subject);
     answer(optsOf(p, orderOf(p.sh)[p.i])[Number(e.key) - 1]);
@@ -1812,11 +1899,9 @@ addEventListener('storage', e => {
 // รายการผลสอบ: เปิดกลุ่มไหนก็โหลดเฉลยของวิชานั้นตอนนั้น
 document.addEventListener('toggle', e => {
   if (e.target.classList?.contains('rgroup') && e.target.open) fillGroup(e.target);
+  if (e.target.classList?.contains('fgroup') && e.target.open) fillFlagGroup(e.target);
 }, true);
 
-notesInit({
-  key: KEY, subjects: SUBJECTS, topicOf: (sid, n) => cache.get(sid)?.items[n]?.t ?? '', openItem,
-});
 addEventListener('hashchange', route);
 // LINE ในตัวเบราว์เซอร์บล็อกการเข้าสู่ระบบด้วย Google จึงเปิดหน้านี้ในเบราว์เซอร์ภายนอกก่อน
 const url = new URL(location.href);

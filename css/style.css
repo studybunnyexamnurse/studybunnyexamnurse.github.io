@@ -17,6 +17,7 @@
   --wrong:light-dark(#c42b3f,#ff8d98);
   --wrongbg:light-dark(#fde9ec,#40202a);
   --onfill:light-dark(#ffffff,#10202a);
+  --oncarrot:light-dark(#1f3442,#10202a); /* ตัวอักษรบนพื้นสีส้มของปุ่มปักธง */
   --display:"Kodchasan","Noto Sans Thai",Tahoma,sans-serif;
   --fs:18px;
 }
@@ -249,6 +250,8 @@ dialog::backdrop{background:rgb(9 25 33/.55)}
   .tab svg{width:20px;height:20px}
   .tab[aria-current=page]{background:var(--ink);color:var(--onfill)}
 }
+/* มือถือมีสี่แท็บ (ฝึกทำ สอบจำลอง สถิติ ปักธง) */
+@media(max-width:699.98px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
 /* แบนเนอร์สอบที่กำลังทำ อยู่ตำแหน่งเดียวกับปุ่มทำต่อ */
 .xbanner{grid-column:1/-1;grid-row:3;display:grid;gap:12px;margin:20px var(--pad) 0;padding:16px 18px;border:2px solid var(--carrot);border-radius:24px;background:var(--paper)}
