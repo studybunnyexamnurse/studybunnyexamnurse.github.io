@@ -3,6 +3,7 @@ import {
   saveStats, signIn, signOut,
 } from './firebase.js';
 import {AREAS} from './areas.js';
+import {mountBunny} from './bunny.js';
 import {
   MIN_AREA, MIN_SUBJECT, PASS_PCT, addExam, areaDrill, areaSummary, clean, emptyStats, mergeStats, radarHtml, recordItem,
   summary, wrongDrill, wrongItems,
@@ -104,6 +105,7 @@ function showHome() {
     }).join('')}</ul>
     <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าของโหมดฝึกอยู่ในเครื่องนี้ ส่วนสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็เห็น${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''}</p>
   </div>`;
+  mountBunny(app.querySelector('img.bunny'));
 }
 
 // ---------- ทำข้อสอบ ----------
@@ -292,6 +294,7 @@ function renderGate() {
     ${err ? '' : '<img class="bunny" src="img/bunny.svg" width="220" height="290" alt="">'}
     <div class="card">${face}${body}${msg}</div>
   </div></section>`;
+  mountBunny(app.querySelector('img.bunny'));
 }
 
 function renderHeader() {
