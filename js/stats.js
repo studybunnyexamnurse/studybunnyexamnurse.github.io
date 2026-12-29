@@ -8,6 +8,26 @@ export const X_MAX = 50;
 
 export const emptyStats = () => ({v: 1, q: {}, x: []});
 
+// ผลสอบหนึ่งครั้ง {t, id, n, ok, sec, by: {วิชา: [ถูก, ข้อ, [[ถูก, ข้อ] ต่อหมวด]]}, src, b} รุ่นเก่าไม่มีหมวด src และ b
+const BKEYS = ['n', 'blank', 'out', 'med', 'fast', 'fastOk', 'slow', 'chg', 'wr', 'rw', 'ww'];
+const nat = v => Number.isInteger(v) && v >= 0 && v < 1e6;
+const pair = v => Array.isArray(v) && nat(v[0]) && nat(v[1]) && v[0] <= v[1];
+export function cleanExam(r) {
+  if (!r || typeof r !== 'object' || !Number.isFinite(r.t) || r.t < 0 || !nat(r.id) || r.id > 8) return null;
+  if (!pair([r.ok, r.n]) || !nat(r.sec) || !r.by || typeof r.by !== 'object') return null;
+  const out = {t: r.t, id: r.id, n: r.n, ok: r.ok, sec: r.sec, by: {}};
+  for (const [k, v] of Object.entries(r.by)) {
+    if (!/^[1-8]$/.test(k) || !pair(v)) continue;
+    out.by[k] = [v[0], v[1]];
+    if (Array.isArray(v[2]) && v[2].length <= 10 && v[2].every(pair)) out.by[k].push(v[2].map(a => [a[0], a[1]]));
+  }
+  if (r.src === 'rnd' || r.src === 'miss') out.src = r.src;
+  const b = r.b;
+  if (b && typeof b === 'object' && BKEYS.every(k => nat(b[k])) && b.fastOk <= b.fast && b.wr + b.rw + b.ww <= b.chg
+    && [b.blank, b.fast, b.slow, b.chg].every(v => v <= b.n)) out.b = Object.fromEntries(BKEYS.map(k => [k, b[k]]));
+  return out;
+}
+
 // อ่านข้อมูลที่เก็บไว้ ซึ่งอาจผิดรูปแบบ จึงตรวจทีละส่วนและทิ้งส่วนที่ใช้ไม่ได้
 export function clean(obj) {
   const out = emptyStats();
@@ -23,9 +43,7 @@ export function clean(obj) {
     }
   }
   if (Array.isArray(obj.x)) {
-    out.x = obj.x.filter(r => r && Number.isFinite(r.t) && Number.isInteger(r.id) && r.id >= 0 && r.id <= 8
-      && Number.isFinite(r.n) && Number.isFinite(r.ok) && Number.isFinite(r.sec) && r.by && typeof r.by === 'object')
-      .sort((p, q) => q.t - p.t).slice(0, X_MAX);
+    out.x = obj.x.map(cleanExam).filter(Boolean).sort((p, q) => q.t - p.t).slice(0, X_MAX);
   }
   return out;
 }
@@ -56,7 +74,7 @@ export function recordItem(st, id, n, choice, ok) {
   return st;
 }
 
-// เพิ่มผลสอบหนึ่งครั้ง rec = {t, id (0 คือทั้ง 8 วิชา), n, ok, sec, by: {วิชา: [ถูก, ข้อ]}}
+// เพิ่มผลสอบหนึ่งครั้ง rec ดูที่ cleanExam id 0 คือทั้ง 8 วิชา
 export function addExam(st, rec) {
   st.x = [rec, ...st.x].sort((p, q) => q.t - p.t).slice(0, X_MAX);
   return st;
@@ -127,19 +145,20 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 // เรดาร์ของวิชาหรือหมวด axes = [{name, pct (null ถ้ายังไม่พอ), title, href หรือ act กับ v}]
 // รูปเป็น SVG และป้ายชื่ออยู่เป็นลิงก์ซ้อนทับ เพื่อให้ตัดคำขึ้นบรรทัดใหม่ได้
 export function radarHtml(axes, summaryText) {
-  const C = 180, R = 110, n = axes.length;
-  const pt = (i, r) => {
+  // สูงกว่ากว้าง ให้ป้ายสามบรรทัดของ 9 หมวดไม่ทับกันบนจอ 320px
+  const C = 180, CY = 210, H = 420, R = 110, n = axes.length;
+  const pt = (i, r, ry = r) => {
     const a = -Math.PI / 2 + i * 2 * Math.PI / n;
-    return [C + r * Math.cos(a), C + r * Math.sin(a)];
+    return [C + r * Math.cos(a), CY + ry * Math.sin(a)];
   };
   const f = v => Math.round(v * 10) / 10;
   let rings = '';
   for (const p of [20, 40, 60, 80, 100]) {
-    rings += `<circle cx="${C}" cy="${C}" r="${f(R * p / 100)}" class="${p === PASS_PCT ? 'pass' : 'ring'}"/>`;
+    rings += `<circle cx="${C}" cy="${CY}" r="${f(R * p / 100)}" class="${p === PASS_PCT ? 'pass' : 'ring'}"/>`;
   }
   const axisLines = axes.map((_, i) => {
     const [x, y] = pt(i, R);
-    return `<line x1="${C}" y1="${C}" x2="${f(x)}" y2="${f(y)}" class="axis"/>`;
+    return `<line x1="${C}" y1="${CY}" x2="${f(x)}" y2="${f(y)}" class="axis"/>`;
   }).join('');
   const have = axes.map((a, i) => a.pct === null ? null : pt(i, R * a.pct / 100));
   const valid = have.filter(Boolean);
@@ -147,18 +166,19 @@ export function radarHtml(axes, summaryText) {
     ? `<polygon points="${valid.map(([x, y]) => `${f(x)},${f(y)}`).join(' ')}" class="shape"/>` : '';
   const dots = have.map((p, i) => p
     ? `<circle cx="${f(p[0])}" cy="${f(p[1])}" r="4.5" class="dot"/>`
-    : `<circle cx="${C}" cy="${C}" r="4.5" class="hollow"/>`).join('');
-    const labels = axes.map((a, i) => {
-    const [x, y] = pt(i, R + 36);
+    : `<circle cx="${C}" cy="${CY}" r="4.5" class="hollow"/>`).join('');
+  const labels = axes.map((a, i) => {
+    const [px, y] = pt(i, R + 34, R + 66), dx = px - C;
+    const x = Math.abs(dx) < 1 ? C : C + Math.sign(dx) * Math.max(Math.abs(dx), 60); // คู่ป้ายบนหรือล่างสุดไม่ชิดกันเกินไป
     const pct = a.pct === null ? 'ยังไม่พอ' : `${a.pct}%`;
     const cls = `rl${a.pct === null ? ' thin' : ''}`;
-    const at = `style="left:${(x / 360 * 100).toFixed(2)}%;top:${(y / 360 * 100).toFixed(2)}%"`;
+    const at = `style="left:${(x / 360 * 100).toFixed(2)}%;top:${(y / H * 100).toFixed(2)}%"`;
     const inner = `<span class="rn">${esc(a.name)}</span><b class="rp">${pct}</b>`;
     return a.href
       ? `<a class="${cls}" href="${esc(a.href)}" title="${esc(a.title)}" ${at}>${inner}</a>`
       : `<button type="button" class="${cls}" data-act="${esc(a.act)}" data-v="${esc(a.v)}" title="${esc(a.title)}" ${at}>${inner}</button>`;
   }).join('');
   return `<div class="radar">
-    <svg viewBox="0 0 360 360" role="img" aria-label="${esc(summaryText)}"><g>${rings}${axisLines}${poly}${dots}</g></svg>
+    <svg viewBox="0 0 360 ${H}" role="img" aria-label="${esc(summaryText)}"><g>${rings}${axisLines}${poly}${dots}</g></svg>
     ${labels}</div>`;
 }

@@ -8,12 +8,18 @@ import {
   summary, wrongDrill, wrongItems,
 } from './stats.js';
 import {
-  MINUTES, answer as setAnswer, areaScore, finished, newSession, passOk, remaining, startSection, submitSection, timeUp, toggleFlag,
-  totals,
+  FAST_SEC, MINUTES, SLOW_SEC, addTime, answer as setAnswer, areaScore, blanks, dueWarning, examOrder, examRecord, finished,
+  firstBlank, newSession, passOk, remaining, startSection, submitSection, sumBehaviour, timeUp, toggleFlag, totals,
 } from './exam.js';
+import {
+  CHANGE_SHARE, CODES, FAST_PASS, FAST_SHARE, LAST_EXAMS, MIN_BEHAVE, MIN_EXAM_AREA, MIN_RESULT_AREA, SLOW_SHARE, changeOutcome,
+  examSummary, reading, recentBehaviour, rounds, verdicts, weakAreas,
+} from './advice.js';
 
 const SUBJECTS = ['การผดุงครรภ์', 'การพยาบาลเด็กและวัยรุ่น', 'กฎหมายและจรรยาบรรณวิชาชีพ', 'การพยาบาลมารดาและทารก',
   'อนามัยชุมชนและการรักษาพยาบาลขั้นต้น', 'การพยาบาลผู้สูงอายุ', 'การพยาบาลผู้ใหญ่', 'การพยาบาลจิตเวชและสุขภาพจิต'];
+// ชื่อสั้นสำหรับกราฟใยแมงมุม
+const SHORT = ['ผดุงครรภ์', 'เด็กและวัยรุ่น', 'กฎหมาย', 'มารดา ทารก', 'อนามัยชุมชน', 'ผู้สูงอายุ', 'ผู้ใหญ่', 'จิตเวช'];
 const SITE = 'แนวข้อสอบพยาบาล 8 วิชา โดย studybunny';
 const LETTERS = 'กขคง', TOTAL = 500, SET = 100, KEY = 'nurseExam.v1';
 const $ = id => document.getElementById(id);
@@ -149,19 +155,21 @@ async function openSubject(id) {
   scrollTo(0, 0);
 }
 
-function wrongItem(text, opts) {
+// ord[ช่องที่แสดง] = ลำดับตัวเลือกเดิม ข้อความเหตุผลขึ้นต้นด้วยอักษรเดิม จึงต้องแปลงเป็นอักษรที่แสดง
+function wrongItem(text, opts, ord = [0, 1, 2, 3]) {
   const m = text.match(/^([กขคง])\s*(?:ผิด)?\s*(?:เพราะ)?\s*([\s\S]*)$/);
   if (!m) return `<li><span class="txt">${esc(text)}</span></li>`;
-  return `<li><span class="wb">${m[1]}</span><span class="txt"><b>${esc(opts[LETTERS.indexOf(m[1])])}</b><span>ผิดเพราะ${/^[ก-๙]/.test(m[2]) ? '' : ' '}${esc(m[2])}</span></span></li>`;
+  return `<li><span class="wb">${LETTERS[ord.indexOf(LETTERS.indexOf(m[1]))]}</span><span class="txt"><b>${esc(opts[LETTERS.indexOf(m[1])])}</b><span>ผิดเพราะ${/^[ก-๙]/.test(m[2]) ? '' : ' '}${esc(m[2])}</span></span></li>`;
 }
 
-function whyHtml(q, refs = data.refs, id = 'why') {
+function whyHtml(q, refs = data.refs, id = 'why', ord = [0, 1, 2, 3]) {
+  const at = w => ord.indexOf(LETTERS.indexOf(w[0]));
   const found = (q.ref.match(/\d+/g) || []).filter(k => refs[k]);
   return `<section class="why"${id ? ` id="${id}" tabindex="-1"` : ''}>
     <h2>${esc(q.t || 'เฉลย')}</h2>
-    <div class="box right"><h3>ข้อ ${LETTERS[q.a]} ถูกเพราะ</h3><p>${esc(q.r)}</p></div>
+    <div class="box right"><h3>ข้อ ${LETTERS[ord.indexOf(q.a)]} ถูกเพราะ</h3><p>${esc(q.r)}</p></div>
     ${q.h ? `<div class="box"><h3>หลักปฏิบัติ</h3><p>${esc(q.h)}</p></div>` : ''}
-    <ul class="wrongs">${q.w.map(w => wrongItem(w, q.o)).join('')}</ul>
+    <ul class="wrongs">${[...q.w].sort((a, b) => at(a) - at(b)).map(w => wrongItem(w, q.o, ord)).join('')}</ul>
     ${found.length ? `<details><summary>เอกสารอ้างอิง ${found.length} รายการ</summary>
       <ol>${found.map(k => `<li>[${k}] ${esc(refs[k])}</li>`).join('')}</ol></details>` : ''}
   </section>`;
@@ -330,7 +338,7 @@ function onAccount(user) {
   cache.clear();
   people = null; peopleNote = null; addText = ''; revokeEmail = ''; importNote = null;
   if (!user || user.email !== progressOwner) forgetProgress();
-  stopTick(); xAnn = {}; xConfirm = ''; drill = null;
+  stopTick(); xMark = 0; hideWarn(); xConfirm = ''; drill = null; statMode = 'all';
   studentEmail = ''; studentSt = undefined; studentErr = false;
   clearTimeout(statsTimer); statsTimer = 0;
   st = emptyStats(); statsOwner = ''; statsReady = false; remoteOk = false; statsErr = false; statsDirty = false;
@@ -623,14 +631,21 @@ const loadingHtml = text => `<div class="msg" role="status"><div class="mcard"><
 const loadErrHtml = e => e?.code === 'missing' ? missingHtml()
   : `<div class="msg" role="alert"><div class="mcard">${OOPS}<p>เปิดข้อสอบไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
     <button type="button" class="btn main" data-act="reload">ลองอีกครั้ง</button></div></div>`;
+const wrongNs = (S, id) => wrongItems(S, id).map(w => w.n);
 const pageWrap = (inner, cls = '') => `<div class="spage ${cls}">${inner}</div>`;
-const fmtDur = s => `${Math.floor(s / 60)} นาที ${s % 60} วินาที`;
+const fmtDur = s => `${s >= 60 ? `${Math.floor(s / 60)} นาที ` : ''}${s % 60} วินาที`;
 const mmss = ms => { const s = Math.ceil(ms / 1000); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
 const shortDate = t => new Date(t).toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: 'numeric'});
 
 // ---------- สนามสอบจำลอง ----------
-let setup = {sub: 'all', len: 'real'};
-let xAnn = {};          // ประกาศเวลาไปแล้วของวิชานี้ ใช้ 5 นาทีและ 1 นาที
+// ใช้ทดสอบอัตโนมัติบนเครื่องผู้พัฒนาเท่านั้น ?emu=1&xn=10 ย่อจำนวนข้อ บนเว็บจริงไม่มีผล
+const TEST_N = (() => {
+  const q = new URLSearchParams(location.search);
+  return location.hostname === 'localhost' && q.get('emu') === '1' ? Math.trunc(Number(q.get('xn'))) || 0 : 0;
+})();
+let setup = {sub: 'all', src: 'rnd'};
+let xMark = 0, xSaved = 0; // เวลาที่เริ่มเห็นข้อปัจจุบัน และเวลาที่บันทึกลงเครื่องล่าสุด
+let statMode = 'all';      // หน้าสถิติ: all ทุกโหมด หรือ exam เฉพาะสอบจำลอง
 let xTimerId = 0, xNext = 0, xBusy = false, xConfirm = '';
 let drill = null, resFilter = 'wrong';
 let studentEmail = '', studentSt = undefined, studentBusy = false, studentErr = false;
@@ -648,6 +663,7 @@ function examPage() {
   if (!x) return renderSetup();
   if (!x.end && x.k > 0) return renderBreak();
   if (!x.end) { app.innerHTML = loadingHtml('กำลังเตรียมวิชาถัดไป'); return beginSection(); }
+  if (timeUp(x, Date.now())) { app.innerHTML = loadingHtml('หมดเวลาแล้ว กำลังส่งข้อสอบ'); return settle(); }
   const sid = x.secs[x.k].id;
   if (!cache.has(sid)) return withItems(sid, examPage);
   renderRunning();
@@ -655,50 +671,43 @@ function examPage() {
 
 function renderSetup() {
   document.title = `สนามสอบจำลอง | ${SITE}`;
-  const one = setup.sub !== 'all', sid = one ? Number(setup.sub) : 0;
-  const realTxt = one ? `${MINUTES[sid]} ข้อ ${MINUTES[sid]} นาที` : `รวม ${TOTAL_MIN} ข้อ ${TOTAL_MIN} นาที พักระหว่างวิชาได้`;
   const subj = SUBJECTS.map((name, j) => `<label class="xcard c${j + 1}">
       <input type="radio" name="xsub" value="${j + 1}" ${setup.sub === String(j + 1) ? 'checked' : ''}>
       <span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${j + 1}"/></svg></span>
-      <span class="xbody"><strong>${esc(name)}</strong></span></label>`).join('');
+      <span class="xbody"><strong>${esc(name)}</strong><small>${MINUTES[j + 1]} ข้อ ${MINUTES[j + 1]} นาที</small></span></label>`).join('');
+  const src = (v, title, sub) => `<label class="xcard"><input type="radio" name="xsrc" value="${v}" ${setup.src === v ? 'checked' : ''}>
+      <span class="xbody"><strong>${title}</strong><small>${sub}</small></span></label>`;
   const hist = statsOwner ? st.x.slice(0, 5) : [];
   app.innerHTML = pageWrap(`<h1>สนามสอบจำลอง</h1>
     <p class="lead">จับเวลาจริง ไม่เฉลยระหว่างทำ ส่งแล้วจึงเห็นคะแนนและเฉลย</p>
     <div class="xform">
-      <fieldset class="xset"><legend>เลือกวิชา</legend>
-        <label class="xcard">
-          <input type="radio" name="xsub" value="all" ${one ? '' : 'checked'}>
-          <span class="xbody"><strong>สอบครบ 8 วิชา</strong><small>ทำต่อกันทีละวิชาตามลำดับวันสอบจริง</small></span></label>
+      <fieldset class="xset xsubs"><legend>เลือกวิชา</legend>
+        <label class="xcard xall">
+          <input type="radio" name="xsub" value="all" ${setup.sub === 'all' ? 'checked' : ''}>
+          <span class="xbody"><strong>สอบครบ 8 วิชา</strong><small>รวม ${TOTAL_MIN} ข้อ ${TOTAL_MIN} นาที ทำทีละวิชาตามลำดับวันสอบจริง พักระหว่างวิชาได้</small></span></label>
         ${subj}
       </fieldset>
-      <fieldset class="xset"><legend>เลือกความยาว</legend>
-        <label class="xcard"><input type="radio" name="xlen" value="real" ${setup.len === 'real' ? 'checked' : ''}>
-          <span class="xbody"><strong>เหมือนวันสอบ</strong><small>${realTxt}</small></span></label>
-        <label class="xcard"><input type="radio" name="xlen" value="short" ${setup.len === 'short' ? 'checked' : ''}>
-          <span class="xbody"><strong>แบบสั้น</strong><small>10 ข้อ 10 นาที${one ? '' : ' ต่อวิชา'}</small></span></label>
-        ${one ? `<label class="xcard"><input type="radio" name="xlen" value="long" ${setup.len === 'long' ? 'checked' : ''}>
-          <span class="xbody"><strong>แบบยาว</strong><small>100 ข้อ 100 นาที</small></span></label>` : ''}
+      <fieldset class="xset xsrcs"><legend>เลือกข้อจาก</legend>
+        ${src('rnd', 'สุ่มจากทั้งวิชา', 'กระจายครบทุกหมวดของวิชา')}
+        ${src('miss', 'ข้อที่ผิดบ่อยก่อน', 'ถ้าข้อที่เคยผิดไม่พอ จะสุ่มข้ออื่นมาเติม')}
       </fieldset>
       <button type="button" class="btn main xstart" data-act="xstart">เริ่มสอบ</button>
-      <p class="note">เวลาแต่ละวิชาอ้างอิงตารางสอบของสภาการพยาบาล ส่วนจำนวนข้อเว็บนี้กำหนดเองข้อละ 1 นาที เพราะไม่พบประกาศจำนวนข้อ เกณฑ์ผ่านใช้ร้อยละ 60 ของแต่ละวิชา</p>
+      <p class="note">จำนวนข้อและเวลาเท่าสนามจริง ผ่านเมื่อถูกอย่างน้อย 60% ของแต่ละวิชา</p>
     </div>
-    ${store.r ? '<p><a class="btn" href="#result">ผลสอบครั้งล่าสุด</a></p>' : ''}
+    ${store.r ? '<p class="xlast"><a class="btn" href="#result">ผลสอบครั้งล่าสุด</a></p>' : ''}
     ${hist.length ? `<section class="hist" aria-labelledby="hist-h"><h2 id="hist-h">สอบย้อนหลัง</h2><ul>${hist.map(r => `<li>
       <span>${esc(shortDate(r.t))}</span><span>${esc(r.id ? SUBJECTS[r.id - 1] : 'สอบครบ 8 วิชา')}</span><b>${r.ok} จาก ${r.n} ข้อ</b></li>`).join('')}</ul></section>` : ''}`, 'xsetup');
 }
 function setupPick(el) {
-  if (el.name === 'xsub') setup.sub = el.value; else setup.len = el.value;
-  if (setup.sub === 'all' && setup.len === 'long') setup.len = 'real';
-  renderSetup();
-  app.querySelector(`input[name="${el.name}"][value="${el.value}"]`)?.focus();
+  if (el.name === 'xsub') setup.sub = el.value; else setup.src = el.value;
 }
 function startExam() {
   if (store.x) return examPage();
   const all = setup.sub === 'all';
-  store.x = newSession({all, id: all ? 0 : Number(setup.sub), mode: setup.len, areas: AREAS});
-  xAnn = {};
+  store.x = newSession({all, id: all ? 0 : Number(setup.sub), src: setup.src, st, areas: AREAS, count: TEST_N});
   save();
   examPage();
+  scrollTo(0, 0);
 }
 // เริ่มวิชาถัดไป โหลดข้อสอบให้เสร็จก่อนจึงเริ่มนับเวลา
 function beginSection() {
@@ -706,13 +715,14 @@ function beginSection() {
   if (!x) return;
   withItems(x.secs[x.k].id, () => {
     if (store.x !== x) return examPage();
-    if (!x.end) { startSection(x, Date.now()); save(); xAnn = {}; }
+    if (!x.end) { startSection(x, Date.now()); xMark = 0; save(); }
     examPage();
   });
 }
 function renderBreak() {
   const x = store.x, done = x.secs[x.k - 1], next = x.secs[x.k];
   app.innerHTML = `<div class="msg" role="status"><div class="mcard"><img class="face" src="img/bunny-happy.svg" alt="">
+    ${done.out ? '<p class="xout">หมดเวลาแล้ว ระบบส่งข้อสอบให้</p>' : ''}
     <p><strong>ส่งวิชา${esc(SUBJECTS[done.id - 1])} แล้ว</strong></p>
     <p>เหลืออีก ${x.secs.length - x.k} วิชา พักได้ตามสบาย เวลาจะเริ่มเมื่อกดปุ่ม</p>
     <button type="button" class="btn main" data-act="xnext">เริ่มวิชา${esc(SUBJECTS[next.id - 1])}</button>
@@ -722,18 +732,18 @@ function renderBreak() {
 function renderRunning() {
   const x = store.x, sec = x.secs[x.k], items = cache.get(sec.id).items;
   const n = x.i, q = items[sec.qs[n]], ans = sec.a[n], flag = !!sec.f[n];
-  const answered = Object.keys(sec.a).length, total = sec.qs.length;
+  const answered = Object.keys(sec.a).length, total = sec.qs.length, ord = examOrder(x, sec.qs[n]);
   document.title = `${SUBJECTS[sec.id - 1]} | ${SITE}`;
   app.innerHTML = `<div class="room xroom"><div class="work c${sec.id}">
     <div class="xtop">
-      <span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${sec.id}"/></svg></span><span>${esc(SUBJECTS[sec.id - 1])}</span></span>
+      <span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${sec.id}"/></svg></span><span class="long">${esc(SUBJECTS[sec.id - 1])}</span><span class="short">${esc(SHORT[sec.id - 1])}</span></span>
       <span class="clock" data-clock aria-hidden="true">${mmss(remaining(x, Date.now()))}</span>
     </div>
     <div class="where"><span>ทำแล้ว ${answered}/${total}</span>${x.all ? `<span>วิชาที่ ${x.k + 1} จาก ${x.secs.length}</span>` : ''}</div>
     <div class="bar" aria-hidden="true"><i style="--f:${Math.round(answered * 100 / total)}%"></i></div>
     <div class="ask"><p class="qn"><span class="num">ข้อ ${n + 1}</span><span class="setno">จาก ${total} ข้อ</span></p><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
-    <div class="opts">${q.o.map((text, i) => `<button type="button" class="opt ${ans === i ? 'on' : ''}" aria-pressed="${ans === i}" data-act="xans" data-v="${i}">
-      <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(text)}</span></button>`).join('')}</div>
+    <div class="opts">${ord.map((o, i) => `<button type="button" class="opt ${ans === o ? 'on' : ''}" aria-pressed="${ans === o}" data-act="xans" data-v="${i}">
+      <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(q.o[o])}</span></button>`).join('')}</div>
     <div class="after"><button type="button" class="btn ${flag ? 'main' : ''}" data-act="xflag" aria-pressed="${flag}">ปักธงไว้ดูอีกที</button></div>
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="xgo" data-v="${n - 1}" ${n ? '' : 'disabled'}>ก่อนหน้า</button>
@@ -742,19 +752,19 @@ function renderRunning() {
         : '<button type="button" class="btn main" data-act="xover">ตรวจแล้วส่ง</button>'}
     </nav></div>
     <aside class="side" aria-label="ตรวจก่อนส่ง">${xOverHtml(false)}</aside></div>`;
-  xTick();
+  tick();
   syncTick();
 }
 // แผงตรวจก่อนส่ง ใช้ทั้งด้านข้างบนจอกว้างและหน้าต่างบนมือถือ
 function xOverHtml(inDialog) {
   const x = store.x, sec = x.secs[x.k], total = sec.qs.length;
-  const answered = Object.keys(sec.a).length, flagged = Object.keys(sec.f).length, blank = total - answered;
+  const answered = Object.keys(sec.a).length, flagged = Object.keys(sec.f).length, blank = blanks(sec);
   const grid = sec.qs.map((_, p) => `<button type="button" class="xnum ${sec.a[p] !== undefined ? 'done' : ''} ${sec.f[p] ? 'flag' : ''}"
     data-act="xgo" data-v="${p}" aria-label="ข้อ ${p + 1}${sec.a[p] !== undefined ? ' ทำแล้ว' : ' ยังไม่ได้ทำ'}${sec.f[p] ? ' ปักธง' : ''}"
     ${p === x.i ? 'aria-current="true"' : ''}>${p + 1}</button>`).join('');
   let action;
-  if (xConfirm === 'submit') {
-    action = `<div class="confirm"><p>ยังไม่ได้ทำ ${blank} ข้อ ปักธงไว้ ${flagged} ข้อ ส่งเลยหรือไม่</p>
+  if (xConfirm === 'submit' && !blank) {
+    action = `<div class="confirm"><p>ทำครบ ${total} ข้อแล้ว${flagged ? ` ปักธงไว้ ${flagged} ข้อ` : ''} ส่งเลยหรือไม่</p>
       <button type="button" class="btn main" data-act="xsubmit">ส่งข้อสอบ</button>
       <button type="button" class="btn" data-act="xback">กลับไปทำต่อ</button></div>`;
   } else if (xConfirm === 'quit') {
@@ -762,7 +772,8 @@ function xOverHtml(inDialog) {
       <button type="button" class="btn danger" data-act="xquit">เลิกสอบ</button>
       <button type="button" class="btn" data-act="xback">กลับไปทำต่อ</button></div>`;
   } else {
-    action = `<button type="button" class="btn main xsend" data-act="xask">${x.all ? 'ส่งวิชานี้' : 'ส่งข้อสอบ'}</button>
+    action = `${blank ? `<button type="button" class="btn main xsend" data-act="xblank">เหลืออีก ${blank} ข้อ</button>`
+      : `<button type="button" class="btn main xsend" data-act="xask">${x.all ? 'ส่งวิชานี้' : 'ส่งข้อสอบ'}</button>`}
       <button type="button" class="btn quit" data-act="xquitask">เลิกสอบ</button>`;
   }
   return `<div class="pick xover"><h2>ตรวจก่อนส่ง</h2>
@@ -776,19 +787,20 @@ function redrawOver() {
   const side = app.querySelector('.side');
   if (side) side.innerHTML = xOverHtml(false);
   if (dlg.open) dlg.innerHTML = xOverHtml(true);
-  refocus(xConfirm === 'submit' ? '[data-act=xsubmit]' : xConfirm === 'quit' ? '[data-act=xquit]' : '[data-act=xask]');
+  refocus(xConfirm === 'submit' ? '[data-act=xsubmit]' : xConfirm === 'quit' ? '[data-act=xquit]' : '.xsend');
 }
 function xOpenOver() {
   xConfirm = '';
-  if (matchMedia('(min-width:960px)').matches) return app.querySelector('.side [data-act=xask]')?.focus();
+  if (matchMedia('(min-width:960px)').matches) return app.querySelector('.side .xsend')?.focus();
   dlg.innerHTML = xOverHtml(true);
   dlg.showModal();
   dlg.scrollTop = 0;
 }
 function xAnswer(i) {
   const x = store.x;
-  if (!x || !x.end) return;
-  if (!setAnswer(x, x.i, i)) return;
+  if (!x || !x.end || timeUp(x, Date.now())) return;
+  markTime();
+  if (!setAnswer(x, x.i, examOrder(x, x.secs[x.k].qs[x.i])[i])) return; // i คือช่องที่แสดง
   save();
   renderRunning();
   refocus(`[data-act=xans][data-v="${i}"]`);
@@ -804,19 +816,24 @@ function xFlag() {
 function xGo(v) {
   const x = store.x;
   if (!x || !x.end || !(v >= 0 && v < x.secs[x.k].qs.length)) return;
+  markTime();
   if (dlg.open) dlg.close();
   x.i = v; save();
   renderRunning();
   scrollTo(0, 0);
   $('stem')?.focus({preventScroll: true});
 }
-// ส่งวิชาปัจจุบัน at คือเวลาที่ส่ง เมื่อหมดเวลาใช้เวลาเต็มตามที่กำหนด
+// ส่งวิชาปัจจุบัน at คือเวลาที่ส่ง ต้องทำครบทุกข้อก่อน ยกเว้นหมดเวลาแล้ว
 function submitCurrent(at) {
-  const x = store.x, sec = x.secs[x.k];
+  const x = store.x, sec = x?.secs[x.k];
+  if (!sec || !x.end || (blanks(sec) && !timeUp(x, at))) return;
+  markTime(); xMark = 0;
+  hideWarn();
   const items = cache.get(sec.id).items;
   xConfirm = '';
   if (dlg.open) dlg.close();
   submitSection(x, at, items);
+  if (sec.out) $('xlive').textContent = 'หมดเวลาแล้ว ระบบส่งข้อสอบให้';
   save();
   if (finished(x)) return finishSession();
   route();
@@ -825,23 +842,22 @@ function submitCurrent(at) {
 function finishSession() {
   const x = store.x;
   if (!x) return;
-  const now = Date.now(), t = totals(x), done = x.secs.filter(s => s.done);
+  const now = Date.now(), done = x.secs.filter(s => s.done);
   x.fin = now;
   if (statsOwner) {
     for (const sec of done) sec.qs.forEach((n, p) => recordItem(st, sec.id, n, sec.a[p] ?? -1, sec.c[p] === 1));
-    addExam(st, {t: now, id: x.all ? 0 : done[0].id, n: t.n, ok: t.ok, sec: t.sec,
-      by: Object.fromEntries(done.map(s => [s.id, [s.ok, s.qs.length]]))});
+    addExam(st, examRecord(x, AREAS, now));
     scheduleUpload();
     uploadNow();
   }
-  store.r = x; store.x = null; xAnn = {};
+  store.r = x; store.x = null; resFilter = 'wrong';
   save();
   stopTick();
   navTo('#result');
 }
 function quitExam() {
   xConfirm = '';
-  store.x = null; xAnn = {};
+  store.x = null; xMark = 0; hideWarn();
   save();
   stopTick();
   navTo('#exam');
@@ -861,11 +877,40 @@ function tick() {
     el.classList.toggle('low', ms < 300000);
     el.classList.toggle('urgent', ms < 60000);
   });
-  if (ms <= 300000 && !xAnn[5]) { xAnn[5] = 1; $('xlive').textContent = 'เหลือเวลา 5 นาที'; }
-  if (ms <= 60000 && !xAnn[1]) { xAnn[1] = 1; $('xlive').textContent = 'เหลือเวลา 1 นาที'; }
+  markTime();
+  if (now - xSaved > 10000) { xSaved = now; save(); } // เวลารายข้อ ไม่ต้องบันทึกทุกวินาที
+  if (xMark || (dlg.open && !document.hidden && runningNow())) { // เตือนเฉพาะตอนที่เห็นหน้าสอบอยู่
+    const left = dueWarning(x, now);
+    if (left) { save(); showWarn(left, blanks(x.secs[x.k])); }
+  }
   if (timeUp(x, now) && (location.hash === '#exam' || location.hash === '') && now >= xNext) settle();
 }
-function xTick() { tick(); }
+// นับเวลาที่เห็นข้อปัจจุบัน เรียกก่อนเปลี่ยนข้อ ก่อนส่ง และทุกวินาที ไม่นับตอนซ่อนหน้าจอหรือเปิดแผงดูทุกข้อ
+function markTime() {
+  const x = store.x, now = Date.now();
+  if (xMark && x?.end) addTime(x, x.i, Math.min(now - xMark, 5000)); // เครื่องหลับไปไม่นับเกิน 5 วินาที
+  xMark = x?.end && runningNow() && !document.hidden && !dlg.open && app.querySelector('.xroom') ? now : 0;
+}
+// แถบเตือนเวลา เลื่อนลงใต้ตัวจับเวลา ปิดเองใน 6 วินาที ใช้ popover เพื่อให้อยู่เหนือแผงดูทุกข้อด้วย
+let warnTimer = 0;
+function showWarn(min, blank) {
+  const text = `เหลือเวลา ${min} นาที ${blank ? `ยังไม่ได้ทำ ${blank} ข้อ` : 'ทำครบทุกข้อแล้ว'}`, el = $('xwarn');
+  hideWarn();
+  $('xlive').textContent = text;
+  el.innerHTML = `<svg aria-hidden="true"><use href="img/icons.svg#t2"/></svg><span>${esc(text)}</span>`;
+  el.classList.toggle('urgent', min <= 1);
+  el.style.setProperty('--top', `${Math.round(Math.max(0, app.querySelector('.xtop')?.getBoundingClientRect().bottom ?? 0)) + 10}px`);
+  el.hidden = false;
+  el.showPopover?.();
+  warnTimer = setTimeout(hideWarn, 6000);
+}
+function hideWarn() {
+  clearTimeout(warnTimer);
+  const el = $('xwarn');
+  if (el.hidden) return;
+  el.hidePopover?.();
+  el.hidden = true;
+}
 // หมดเวลาแล้วแต่ยังไม่ได้ส่ง จัดการส่งให้เองโดยใช้เวลาที่กำหนด
 async function settle() {
   const x = store.x;
@@ -873,7 +918,11 @@ async function settle() {
   const g = gen, sid = x.secs[x.k].id;
   xBusy = true;
   try { await ensureItems(sid); }
-  catch { xNext = Date.now() + 8000; return; }
+  catch (e) {
+    xNext = Date.now() + 8000;
+    if (g === gen && runningNow()) app.innerHTML = loadErrHtml(e);
+    return;
+  }
   finally { xBusy = false; }
   if (g !== gen || store.x !== x || !timeUp(x, Date.now())) return;
   submitCurrent(x.end);
@@ -885,6 +934,17 @@ const passedSec = s => passOk(s.ok, s.qs.length);
 const filterPositions = (sec, f) => sec.qs.map((_, p) => p)
   .filter(p => f === 'all' || (f === 'flag' ? !!sec.f[p] : sec.c[p] !== 1));
 
+// ป้ายผ่านหรือไม่ผ่าน มีทั้งรูปและคำ ไม่ใช้สีอย่างเดียว
+const badge = (ok, n) => {
+  const yes = passOk(ok, n);
+  return `<span class="badge ${yes ? 'ok' : 'no'}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${yes ? 'M3 8.5l3.2 3.2L13 5' : 'M4 4l8 8M12 4l-8 8'}"/></svg>${yes ? 'ผ่าน 60%' : 'ยังไม่ผ่าน'}</span>`;
+};
+const groupsHtml = r => r.secs.filter(s => s.done).map(sec => {
+  const n = filterPositions(sec, resFilter).length;
+  return n ? `<details class="rgroup" data-sid="${sec.id}" ${r.all ? '' : 'open'}>
+    <summary>${esc(SUBJECTS[sec.id - 1])} ${n} ข้อ</summary><div class="rlist"></div></details>` : '';
+}).join('') || '<p class="empty">ไม่มีข้อในกลุ่มนี้</p>';
+
 function showResult() {
   const r = store.r;
   if (!r) return navTo('#exam');
@@ -892,35 +952,84 @@ function showResult() {
   const passed = t.subjects > 0 && t.passed === t.subjects;
   const pct = t.n ? Math.round(t.ok * 100 / t.n) : 0;
   document.title = `ผลสอบ | ${SITE}`;
-  const passLine = single ? (passedSec(done[0]) ? 'ผ่านเกณฑ์ 60%' : 'ยังไม่ถึงเกณฑ์ 60%') : `ผ่าน ${t.passed} จาก ${t.subjects} วิชา`;
-  const table = single ? '' : `<table class="rtable"><caption class="sr">คะแนนแต่ละวิชา</caption>
-    <thead><tr><th scope="col">วิชา</th><th scope="col">ได้</th><th scope="col">ร้อยละ</th><th scope="col">ผล</th></tr></thead>
-    <tbody>${done.map(s => `<tr><th scope="row">${esc(SUBJECTS[s.id - 1])}</th><td>${s.ok} จาก ${s.qs.length}</td>
-      <td>${Math.round(s.ok * 100 / s.qs.length)}%</td><td>${passedSec(s) ? 'ผ่าน' : 'ไม่ผ่าน'}</td></tr>`).join('')}</tbody></table>`;
-  const areas = done.map(sec => {
-    const info = AREAS[sec.id], sc = areaScore(sec, info.map, info.names.length).filter(a => a.n);
-    return `<section class="rareas"><h2>${esc(SUBJECTS[sec.id - 1])}</h2><ul class="abars">${sc.map(a => `<li>
+  const late = done.filter(s => s.out);
+  const lateLine = late.length ? `<p class="xout">หมดเวลาแล้ว ระบบส่งข้อสอบให้${single ? '' : ` ในวิชา${late.map(s => esc(SHORT[s.id - 1])).join(' ')}`} ข้อที่ว่าง ${late.reduce((n, s) => n + blanks(s), 0)} ข้อนับว่าผิด</p>` : '';
+  const scores = done.map(sec => ({sec, info: AREAS[sec.id], areas: areaScore(sec, AREAS[sec.id].map, AREAS[sec.id].names.length).filter(a => a.n)}));
+  const axes = single
+    ? scores[0].areas.map(a => ({name: scores[0].info.short[a.k], pct: a.n >= MIN_RESULT_AREA ? Math.round(a.ok * 100 / a.n) : null,
+      act: 'scroll', v: `ra-${done[0].id}-${a.k}`, title: `${scores[0].info.names[a.k]} ได้ ${a.ok} จาก ${a.n} ข้อ`}))
+    : done.map(s => ({name: SHORT[s.id - 1], pct: Math.round(s.ok * 100 / s.qs.length), act: 'scroll', v: `rs-${s.id}`,
+      title: `${SUBJECTS[s.id - 1]} ได้ ${s.ok} จาก ${s.qs.length} ข้อ`}));
+  const radar = axes.length >= 3 ? `<section class="rcard" aria-label="กราฟคะแนนครั้งนี้">
+    ${radarHtml(axes, 'คะแนนครั้งนี้: ' + axes.map(a => `${a.title}`).join('; '))}<p class="rkey">เส้นประคือเกณฑ์ผ่าน 60%</p></section>` : '';
+  const weak = weakAreas(scores.flatMap(x => x.areas.map(a => ({...a, sid: x.sec.id}))), MIN_RESULT_AREA);
+  const areas = scores.map(({sec, info, areas}) => `<details class="rgroup" id="rs-${sec.id}" ${single ? 'open' : ''}>
+    <summary><span>${esc(SUBJECTS[sec.id - 1])}</span><span class="sm">${sec.ok} จาก ${sec.qs.length} ข้อ</span>${badge(sec.ok, sec.qs.length)}</summary>
+    <ul class="abars">${areas.map(a => `<li id="ra-${sec.id}-${a.k}">
       <div class="ah"><span>${esc(info.names[a.k])}</span><b>ได้ ${a.ok} จาก ${a.n} ข้อ</b></div>
-      <div class="bar"><i style="--f:${Math.round(a.ok * 100 / a.n)}%"></i></div></li>`).join('')}</ul></section>`;
-  }).join('');
-  const groups = done.map(sec => {
-    const n = filterPositions(sec, resFilter).length;
-    return n ? `<details class="rgroup" data-sid="${sec.id}" ${single ? 'open' : ''}>
-      <summary>${esc(SUBJECTS[sec.id - 1])} ${n} ข้อ</summary><div class="rlist"></div></details>` : '';
-  }).join('') || '<p class="empty">ไม่มีข้อในกลุ่มนี้</p>';
+      ${barHtml(Math.round(a.ok * 100 / a.n))}</li>`).join('')}</ul></details>`).join('');
   app.innerHTML = pageWrap(`<div class="rhead">
-      <img class="face" src="img/${passed ? 'bunny-happy' : 'bunny'}.svg" alt="" width="110" height="auto">
+      <img class="face" src="img/${passed ? 'bunny-happy' : 'bunny'}.svg" alt="" width="110" height="110">
       <div><p class="rsub">${esc(single ? SUBJECTS[done[0].id - 1] : 'สอบครบ 8 วิชา')}</p>
       <h1>${single ? `ได้ ${t.ok} จาก ${t.n} ข้อ (${pct}%)` : `รวมได้ ${t.ok} จาก ${t.n} ข้อ (${pct}%)`}</h1>
-      <p class="rpass">${passLine}</p><p class="rtime">ใช้เวลา ${fmtDur(t.sec)}</p></div></div>
+      <p class="rpass">${single ? badge(t.ok, t.n) : `ผ่าน ${t.passed} จาก ${t.subjects} วิชา`}</p><p class="rtime">ใช้เวลา ${fmtDur(t.sec)}</p></div></div>
+    ${lateLine}
     <p class="kind">${passed ? 'เก่งมาก ดูข้อที่พลาดแล้วฝึกต่อได้เลย' : 'ไม่เป็นไร ดูเฉลยข้อที่ผิด แล้วฝึกหมวดนั้นอีกครั้ง'}</p>
     <div class="rbtns"><a class="btn main" href="#exam">สอบอีกครั้ง</a><a class="btn" href="#stats">ดูสถิติ</a></div>
-    ${table}${areas}
+    <div class="rcols">${radar}
+      <section class="rareas"><h2>${single ? 'คะแนนรายหมวด' : 'คะแนนรายวิชา'}</h2>${areas}</section></div>
+    ${weakHtml(weak, false)}
+    ${behaveHtml(sumBehaviour(done.map(s => s.b).filter(Boolean)), 'คิดจากการสอบครั้งนี้')}
     <h2 class="rh">ดูเฉลย</h2>
     <div class="pills" role="group" aria-label="เลือกข้อที่จะดู">${FILTERS.map(([k, label], i) =>
       `<button type="button" class="pill" data-act="rfilter" data-v="${i}" aria-pressed="${resFilter === k}">${label}</button>`).join('')}</div>
-    <div class="rgroups">${groups}</div>`, 'result');
+    <div class="rgroups" id="rgroups">${groupsHtml(r)}</div>`, 'result');
   document.querySelectorAll('.rgroup[open]').forEach(fillGroup);
+  fillGuides(sid => {
+    const sec = done.find(s => s.id === sid);
+    return sec.qs.filter((_, p) => sec.c[p] !== 1);
+  });
+}
+
+// ---------- คำแนะนำหลังสอบ ใช้ทั้งหน้าผลสอบและหน้าสถิติ ----------
+// weak = [{sid, k, ok, n}] เรื่องที่ควรอ่านและหนังสือมาจากข้อสอบ จึงเติมทีหลังด้วย fillGuides
+const courseHtml = id => `<p class="course"><b>หลักสูตร</b> <a href="https://www.tnmc.or.th/images/userfiles/files/${CODES[id]}.pdf" target="_blank" rel="noopener">วิชารหัส ${CODES[id]} ตามขอบเขตเนื้อหาสอบของสภาการพยาบาล</a></p>`;
+const weakHtml = (weak, ro) => `<section class="weak"><h2>ควรอ่านเพิ่ม</h2>${weak.length ? `<ul>${weak.map(a => `<li class="c${a.sid}">
+    <div class="wh"><h3>${esc(AREAS[a.sid].names[a.k])}</h3><b>${Math.round(a.ok * 100 / a.n)}%</b></div>
+    <p class="sm">${esc(SUBJECTS[a.sid - 1])} ถูก ${a.ok} จาก ${a.n} ข้อ</p>
+    <div class="guide" data-sid="${a.sid}" data-k="${a.k}"><p class="sm">กำลังหาเรื่องที่ควรอ่าน</p></div>
+    ${courseHtml(a.sid)}
+    ${ro ? '' : `<button type="button" class="btn" data-act="drillarea" data-sid="${a.sid}" data-v="${a.k}">ฝึกหมวดนี้</button>`}</li>`).join('')}</ul>`
+  : '<p class="empty">ยังไม่มีหมวดที่ต่ำกว่า 60%</p>'}</section>`;
+// wrongOf(วิชา) คืนเลขข้อที่ผิดของวิชานั้น เรียงข้อสำคัญก่อน
+function fillGuides(wrongOf) {
+  app.querySelectorAll('.guide').forEach(el => {
+    const sid = Number(el.dataset.sid);
+    const draw = () => {
+      const {topics, books} = reading(cache.get(sid), AREAS[sid].map, Number(el.dataset.k), wrongOf(sid));
+      el.innerHTML = `${topics.length ? `<h4>อ่านเรื่อง</h4><ul>${topics.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+        <h4>หนังสือและแนวทาง</h4>${books.length ? `<ul class="books">${books.map(b => `<li>${esc(b)}</li>`).join('')}</ul>`
+          : '<p class="sm">หมวดนี้ยังไม่มีเอกสารอ้างอิงในข้อสอบ</p>'}`;
+    };
+    if (cache.has(sid)) return draw();
+    ensureItems(sid).then(() => { if (el.isConnected) draw(); },
+      () => { if (el.isConnected) el.innerHTML = '<p class="sm">โหลดเรื่องที่ควรอ่านไม่สำเร็จ เปิดหน้านี้อีกครั้งเมื่อมีอินเทอร์เน็ต</p>'; });
+  });
+}
+function behaveHtml(b, from) {
+  const list = verdicts(b);
+  if (!list) return `<section class="behave"><h2>จังหวะการทำข้อสอบ</h2><p class="empty">ต้องสอบจำลองอย่างน้อย 1 วิชาก่อน</p></section>`;
+  const chg = changeOutcome(b);
+  return `<section class="behave"><h2>จังหวะการทำข้อสอบ</h2>
+    <p class="sm">${esc(from)} ใช้เวลาข้อละประมาณ ${b.med} วินาที</p>
+    <ul>${list.map(v => `<li class="${v.k === 'good' || v.k === 'quick' ? 'fine' : ''}"><strong>${esc(v.title)}</strong><p>${esc(v.tip)}</p><p class="sm">${esc(v.fact)}</p></li>`).join('')}
+      <li class="plain"><strong>การเปลี่ยนคำตอบ</strong>${chg.tip ? `<p>${esc(chg.tip)}</p>` : ''}<p class="sm">${esc(chg.text)}</p></li></ul>
+    <details><summary>ดูเกณฑ์ที่ใช้</summary><ul class="rules">
+      <li>เร่งเกินไป คือตอบเร็วกว่า ${FAST_SEC} วินาทีตั้งแต่ ${FAST_SHARE}% ของข้อทั้งหมด และข้อกลุ่มนั้นถูกไม่ถึง ${FAST_PASS}%</li>
+      <li>ช้าเกินไป คือใช้เวลาเกิน ${SLOW_SEC} วินาทีตั้งแต่ ${SLOW_SHARE}% ของข้อทั้งหมด หรือหมดเวลาก่อนทำครบ</li>
+      <li>ลังเลบ่อย คือเปลี่ยนคำตอบตั้งแต่ ${CHANGE_SHARE}% ของข้อทั้งหมด</li>
+      <li>ต้องมีอย่างน้อย ${MIN_BEHAVE} ข้อ และนับเฉพาะเวลาที่ข้อนั้นอยู่บนจอ</li></ul>
+      <p class="sm">เป็นเกณฑ์ที่เว็บนี้ตั้งเอง ใช้ดูแนวโน้มของตัวเอง</p></details></section>`;
 }
 function fillGroup(det) {
   const list = det.querySelector('.rlist'), sid = Number(det.dataset.sid);
@@ -937,36 +1046,66 @@ function fillGroup(det) {
   const {items, refs} = cache.get(sid);
   list.innerHTML = filterPositions(sec, resFilter).map(p => {
     const n = sec.qs[p], q = items[n], a = sec.a[p], right = sec.c[p] === 1, flag = !!sec.f[p];
+    const ord = examOrder(store.r, n), L = o => LETTERS[ord.indexOf(o)]; // อักษรเดียวกับที่เห็นตอนสอบ
+    const how = [sec.tm?.[p] ? `ใช้เวลา ${Math.max(1, Math.round(sec.tm[p]))} วินาที` : '', sec.ch?.[p] ? `เปลี่ยนคำตอบ ${sec.ch[p]} ครั้ง เลือก ${L(sec.fc[p])} ก่อน` : ''].filter(Boolean).join(' ');
     const tag = a === undefined ? 'ไม่ได้ตอบ' : right ? 'ตอบถูก' : 'ตอบผิด';
     return `<details class="ritem">
-      <summary><b>ข้อ ${n + 1}</b><span class="stem1">${esc(q.s.slice(0, 48))}</span>
+      <summary><b>ข้อ ${p + 1}</b><span class="stem1">${esc(q.s)}</span>
         <em class="rt ${right ? 'ok' : 'no'}">${tag}</em>${flag ? '<em class="rt flag">ปักธง</em>' : ''}</summary>
       <div class="rbody"><p class="stem">${esc(q.s)}</p>
-        <ol class="ropts">${q.o.map((text, i) => `<li class="${i === q.a ? 'ok' : i === a ? 'no' : ''}">
-          <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(text)}
+        <p class="sm">รหัสข้อ ${n + 1} ${how}</p>
+        <ol class="ropts">${ord.map((i, d) => `<li class="${i === q.a ? 'ok' : i === a ? 'no' : ''}">
+          <span class="bub"><i>${LETTERS[d]}</i></span><span class="txt">${esc(q.o[i])}
           ${i === q.a ? '<small>คำตอบที่ถูก</small>' : ''}${i === a ? `<small>${i === q.a ? 'คุณตอบข้อนี้ ถูกแล้ว' : 'คุณตอบข้อนี้'}</small>` : ''}</span></li>`).join('')}</ol>
-        ${whyHtml(q, refs, null)}</div></details>`;
+        ${whyHtml(q, refs, null, ord)}</div></details>`;
   }).join('') || '<p class="empty">ไม่มีข้อในกลุ่มนี้</p>';
 }
 
 // ---------- สถิติหน้าต่าง ๆ ----------
 const pctText = p => p === null ? 'ยังไม่มีข้อมูล' : `${p}%`;
 const barHtml = p => `<span class="bar" aria-hidden="true"><i style="--f:${p ?? 0}%"></i></span>`;
+const modeHtml = () => `<div class="pills smode" role="group" aria-label="ข้อมูลที่ใช้">${['ทุกโหมด', 'เฉพาะสอบจำลอง'].map((label, i) =>
+  `<button type="button" class="pill" data-act="smode" data-v="${i}" aria-pressed="${(statMode === 'exam') === !!i}">${label}</button>`).join('')}</div>`;
+const noExamHtml = (ro, id) => `<div class="mcard notenough"><img class="face" src="img/bunny.svg" alt="">
+  <p>${ro ? 'ยังไม่มีผลสอบจำลอง' : `ยังไม่ได้สอบจำลอง${id ? 'วิชานี้' : ''} สอบเสร็จแล้วผลจะขึ้นที่นี่`}</p>${ro ? '' : '<a class="btn main" href="#exam">ไปสนามสอบ</a>'}</div>`;
+const PASS_KEY = '<p class="rkey">เส้นประคือเกณฑ์ผ่าน 60%</p>';
 const notEnoughHtml = ro => `<div class="mcard notenough"><img class="face" src="img/bunny.svg" alt="">
   <p>ยังมีข้อมูลไม่พอ ทำข้อสอบอย่างน้อยวิชาละ 10 ข้อ แล้วกราฟจะขึ้น</p>${ro ? '' : '<a class="btn main" href="#">ฝึกทำ</a>'}</div>`;
 
+const overviewHead = (ro, title) => `<h1>${esc(title)}</h1>${!ro && statsErr
+  ? '<p class="pmsg" role="status">สถิติบันทึกไว้ในเครื่องนี้ก่อน ยังส่งขึ้นบัญชีไม่ได้</p>' : ''}${modeHtml()}`;
+const behaveCard = S => { const {b, times} = recentBehaviour(S); return behaveHtml(b, `รวมสอบจำลอง ${times} ครั้งล่าสุด`); };
+// ภาพรวมเฉพาะสอบจำลอง
+function examOverviewHtml(S, base, ro, title) {
+  const subs = SUBJECTS.map((name, j) => ({id: j + 1, name, ...examSummary(S, j + 1, AREAS[j + 1].names.length)}));
+  const head = overviewHead(ro, title);
+  if (!subs.some(x => x.n)) return pageWrap(head + noExamHtml(ro), 'stats');
+  const axes = subs.map(x => ({name: SHORT[x.id - 1], pct: x.pct, href: `${base}/${x.id}`,
+    title: x.n ? `${x.name} ถูก ${x.ok} จาก ${x.n} ข้อ (${x.pct}%)` : `${x.name} ยังไม่ได้สอบ`}));
+  const weak = weakAreas(subs.flatMap(x => x.areas.map(a => ({...a, sid: x.id}))), MIN_EXAM_AREA);
+  return pageWrap(`${head}
+    <section class="rcard" aria-label="กราฟคะแนนสอบจำลองแต่ละวิชา">${radarHtml(axes, 'คะแนนสอบจำลอง: ' + axes.map(a => a.title).join('; '))}${PASS_KEY}</section>
+    ${behaveCard(S)}
+    ${weakHtml(weak, ro)}
+    <section><h2>ทั้ง 8 วิชา</h2><ul class="srows">${subs.map(x => `<li><a href="${base}/${x.id}">
+      <span class="tile c${x.id}"><svg aria-hidden="true"><use href="img/icons.svg#s${x.id}"/></svg></span>
+      <span class="sbody"><strong>${esc(x.name)}</strong>${barHtml(x.pct)}
+        <small>${x.last ? `ครั้งล่าสุดได้ ${x.last.ok} จาก ${x.last.n} ข้อ` : 'ยังไม่ได้สอบ'}</small>${x.last ? badge(x.last.ok, x.last.n) : ''}</span>
+      <b>${x.n ? `${x.pct}%` : ''}</b></a></li>`).join('')}</ul></section>
+    <p class="foot">รวมผลสอบจำลองไม่เกิน ${LAST_EXAMS} ครั้งล่าสุดของแต่ละวิชา ป้ายผ่านหรือยังไม่ผ่านดูจากครั้งล่าสุด</p>`, 'stats');
+}
 // หน้าภาพรวม S คือสถิติที่จะแสดง base คือที่อยู่ของหน้าวิชา ro คืออ่านอย่างเดียว
 function overviewHtml(S, base, ro, title) {
+  if (statMode === 'exam') return examOverviewHtml(S, base, ro, title);
   const subs = SUBJECTS.map((name, j) => ({id: j + 1, name, ...summary(S, j + 1)}));
   const total = subs.reduce((s, x) => s + x.answered, 0);
   const enough = subs.some(x => x.answered >= MIN_SUBJECT);
-  const note = !ro && statsErr ? '<p class="pmsg" role="status">สถิติบันทึกไว้ในเครื่องนี้ก่อน ยังส่งขึ้นบัญชีไม่ได้</p>' : '';
-  const head = `<h1>${esc(title)}</h1>${note}`;
+  const head = overviewHead(ro, title);
   if (!total) return pageWrap(head + (ro ? '<p class="empty">ยังไม่มีสถิติ</p>' : notEnoughHtml(ro)), 'stats');
   if (!enough) return pageWrap(head + notEnoughHtml(ro), 'stats');
   const axes = subs.map(x => {
     const ok = x.answered >= MIN_SUBJECT;
-    return {name: x.name, pct: ok ? x.pct : null, href: `${base}/${x.id}`,
+    return {name: SHORT[x.id - 1], pct: ok ? x.pct : null, href: `${base}/${x.id}`,
       title: ok ? `${x.name} ถูก ${x.right} จาก ${x.answered} ข้อ (${x.pct}%)` : `${x.name} ตอบไม่ถึง ${MIN_SUBJECT} ข้อ`};
   });
   const sumText = 'คะแนนแต่ละวิชา: ' + subs.map(x => `${x.name} ${pctText(x.answered >= MIN_SUBJECT ? x.pct : null)}`).join('; ');
@@ -991,11 +1130,12 @@ function overviewHtml(S, base, ro, title) {
         : '<p class="empty">ยังไม่มีหมวดที่ต้องทบทวนมาก</p>'}
         <p class="advice">${weak.length ? 'เริ่มจากหมวดด้านบน ฝึกข้อที่ยังผิดให้ได้ก่อน แล้วค่อยไปหมวดถัดไป' : 'คะแนนอยู่ในเกณฑ์ดี ลองทำข้อใหม่ ๆ เพื่อให้ข้อมูลครบขึ้น'}</p></section>
     </div>
+    ${behaveCard(S)}
     <section><h2>ทั้ง 8 วิชา</h2><ul class="srows">${subs.map(x => `<li><a href="${base}/${x.id}">
       <span class="tile c${x.id}"><svg aria-hidden="true"><use href="img/icons.svg#s${x.id}"/></svg></span>
       <span class="sbody"><strong>${esc(x.name)}</strong>${barHtml(x.answered >= MIN_SUBJECT ? x.pct : null)}
-        <small>ตอบแล้ว ${x.answered} ข้อ ยังผิดอยู่ ${x.missed} ข้อ</small></span>
-      <b>${pctText(x.answered ? x.pct : null)}</b></a></li>`).join('')}</ul></section>
+        <small>ตอบแล้ว ${x.answered} ข้อ ยังผิดอยู่ ${x.missed} ข้อ${S.r?.['s' + x.id]?.length ? ` ทำมาแล้ว ${S.r['s' + x.id].length} รอบ` : ''}</small></span>
+      <b>${x.answered ? `${x.pct}%` : ''}</b></a></li>`).join('')}</ul></section>
     <p class="foot">คิดจากคำตอบล่าสุดของแต่ละข้อ ที่เคยทำทั้งโหมดฝึกและสอบจำลอง</p>`, 'stats');
 }
 
@@ -1004,21 +1144,50 @@ function wrongReason(q, c) {
   const m = hit && hit.match(/^[กขคง]\s*(?:ผิด)?\s*(?:เพราะ)?\s*([\s\S]*)$/);
   return m ? m[1] : '';
 }
+const subjHead = (id, base, title) => `<p class="crumb"><a href="${base}">สถิติทั้งหมด</a></p>
+    <h1 class="subj c${id}"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${id}"/></svg></span><span>${esc(SUBJECTS[id - 1])}${title ? `<small>${esc(title)}</small>` : ''}</span></h1>
+    ${modeHtml()}`;
+const hbars = rows => `<ul class="hbars">${rows.map(x => `<li><div class="ah"><span>${x.label}</span><b>${x.text}</b>${x.mark || ''}</div>${barHtml(x.pct)}</li>`).join('')}</ul>`;
+// หน้าวิชาเฉพาะสอบจำลอง
+function examSubjectHtml(S, id, base, ro, title) {
+  const info = AREAS[id], e = examSummary(S, id, info.names.length), head = subjHead(id, base, title);
+  if (!e.n) return pageWrap(head + noExamHtml(ro, id), 'stats');
+  const ok = a => a.n >= MIN_EXAM_AREA;
+  const axes = e.areas.map(a => ({name: info.short[a.k], pct: ok(a) ? a.pct : null, act: 'scroll', v: `area-${a.k}`,
+    title: `${info.names[a.k]} ถูก ${a.ok} จาก ${a.n} ข้อ`}));
+  return pageWrap(`${head}
+    <p class="lead">สอบจำลอง ${e.list.length} ครั้งล่าสุด ถูก ${e.ok} จาก ${e.n} ข้อ (${e.pct}%) ครั้งล่าสุด ${badge(e.last.ok, e.last.n)}</p>
+    <section class="rcard">${radarHtml(axes, 'คะแนนสอบจำลองแต่ละหมวด: ' + axes.map(a => a.title).join('; '))}${PASS_KEY}</section>
+    ${weakHtml(weakAreas(e.areas.map(a => ({...a, sid: id})), MIN_EXAM_AREA), ro)}
+    <section><h2>แต่ละครั้ง</h2>${hbars([...e.list].reverse().map(x => ({label: esc(shortDate(x.t)), text: `ได้ ${x.ok} จาก ${x.n} ข้อ`, pct: Math.round(x.ok * 100 / x.n), mark: badge(x.ok, x.n)})))}</section>
+    <section><h2>หมวดในวิชานี้</h2><ul class="abars">${e.areas.map(a => `<li id="area-${a.k}">
+      <div class="ah"><span>${esc(info.names[a.k])}</span><b>${ok(a) ? `${a.pct}%` : 'ยังไม่พอ'}</b></div>
+      ${barHtml(ok(a) ? a.pct : null)}<small>ถูก ${a.ok} จาก ${a.n} ข้อที่ออกสอบ</small></li>`).join('')}</ul></section>
+    <p class="foot">รวมผลสอบจำลองไม่เกิน ${LAST_EXAMS} ครั้งล่าสุด หมวดที่ออกสอบไม่ถึง ${MIN_EXAM_AREA} ข้อยังไม่คิดคะแนน</p>`, 'stats');
+}
+function roundsHtml(S, id, ro) {
+  const {rows, text} = rounds(S.r?.['s' + id], ro ? S.p?.['s' + id] : store.s[id]);
+  if (!rows.length) return '';
+  return `<section><h2>แต่ละรอบ</h2>${text ? `<p class="kind">${text}</p>` : ''}${hbars(rows.slice(-10).map(x => (
+    {label: `รอบที่ ${x.no}${x.now ? ' <em class="rt flag">กำลังทำ</em>' : ''}`, text: `ทำ ${x.done} ข้อ ถูก ${x.pct}%`, pct: x.pct})))}</section>`;
+}
 // หน้าวิชา S คือสถิติ items และ refs ของวิชานั้นถูกโหลดแล้ว
 function subjectHtml(S, id, base, ro, title) {
+  if (statMode === 'exam') return examSubjectHtml(S, id, base, ro, title);
   const info = AREAS[id], items = cache.get(id).items, refs = cache.get(id).refs;
   const s = summary(S, id), areas = areaSummary(S, id, info.map, info.names.length);
   const axes = areas.map(a => {
     const ok = a.answered >= MIN_AREA;
-    return {name: info.names[a.k], pct: ok ? a.pct : null, act: 'scroll', v: `area-${a.k}`,
+    return {name: info.short[a.k], pct: ok ? a.pct : null, act: 'scroll', v: `area-${a.k}`,
       title: ok ? `${info.names[a.k]} ถูก ${a.right} จาก ${a.answered} ข้อ` : `${info.names[a.k]} ตอบไม่ถึง ${MIN_AREA} ข้อ`};
   });
   const sumText = 'คะแนนแต่ละหมวด: ' + areas.map(a => `${info.names[a.k]} ${pctText(a.answered >= MIN_AREA ? a.pct : null)}`).join('; ');
   const wrong = wrongItems(S, id), drillN = wrongDrill(S, id).length, shown = wrong.slice(0, statsMore);
-  return pageWrap(`<p class="crumb"><a href="${base}">สถิติทั้งหมด</a></p>
-    <h1 class="subj c${id}"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${id}"/></svg></span>${esc(title || SUBJECTS[id - 1])}</h1>
-    <p class="lead">ถูก ${s.right} จาก ${s.answered} ข้อที่ทำ ${s.answered ? '' : 'ยังไม่มีข้อมูล'}</p>
-    <section class="rcard">${radarHtml(axes, sumText)}<p class="rkey">เส้นประคือเกณฑ์ผ่าน 60%</p></section>
+  return pageWrap(`${subjHead(id, base, title)}
+    <p class="lead">ถูก ${s.right} จาก ${s.answered} ข้อที่ทำ</p>
+    <section class="rcard">${radarHtml(axes, sumText)}${PASS_KEY}</section>
+    ${roundsHtml(S, id, ro)}
+    ${weakHtml(weakAreas(areas.map(a => ({sid: id, k: a.k, ok: a.right, n: a.answered})), MIN_AREA), ro)}
     <section><h2>หมวดในวิชานี้</h2><ul class="abars">${areas.map(a => `<li id="area-${a.k}">
       <div class="ah"><span>${esc(info.names[a.k])}</span><b>${a.answered >= MIN_AREA ? `${a.pct}%` : 'ยังไม่พอ'}</b></div>
       ${barHtml(a.answered >= MIN_AREA ? a.pct : null)}
@@ -1044,12 +1213,14 @@ function showStats() {
   document.title = `สถิติ | ${SITE}`;
   if (!statsReady) return app.innerHTML = loadingHtml('กำลังโหลดสถิติ');
   app.innerHTML = overviewHtml(st, '#stats', false, 'สถิติของคุณ');
+  fillGuides(id => wrongNs(st, id));
 }
 function showStatsSub(id) {
   if (!statsReady) return app.innerHTML = loadingHtml('กำลังโหลดสถิติ');
   withItems(id, () => {
     document.title = `${SUBJECTS[id - 1]} | ${SITE}`;
     app.innerHTML = subjectHtml(st, id, '#stats', false);
+    fillGuides(sid => wrongNs(st, sid));
   });
 }
 
@@ -1153,9 +1324,13 @@ function showStudent(id) {
   if (!id) {
     document.title = `สถิติของนักศึกษา | ${SITE}`;
     app.innerHTML = head + overviewHtml(studentSt, '#student', true, studentEmail);
+    fillGuides(sid => wrongNs(studentSt, sid));
     return;
   }
-  withItems(id, () => { app.innerHTML = head + subjectHtml(studentSt, id, '#student', true, studentEmail); });
+  withItems(id, () => {
+    app.innerHTML = head + subjectHtml(studentSt, id, '#student', true, studentEmail);
+    fillGuides(sid => wrongNs(studentSt, sid));
+  });
 }
 
 // ---------- เส้นทาง ----------
@@ -1172,8 +1347,10 @@ function renderTabs(h) {
 }
 
 function route() {
+  markTime();
   if (dlg.open) dlg.close();
   const h = location.hash;
+  if (!runningNow()) hideWarn();
   renderHeader();
   subject = null; data = null;
   if (!inApp()) { stopTick(); renderTabs(h); return renderGate(); }
@@ -1233,18 +1410,26 @@ const actions = {
   xgo: v => xGo(v),
   xover: () => xOpenOver(),
   xask() { xConfirm = 'submit'; redrawOver(); },
+  xblank: () => xGo(firstBlank(store.x.secs[store.x.k])),
   xsubmit: () => submitCurrent(Date.now()),
   xquitask() { xConfirm = 'quit'; redrawOver(); },
   xquit: () => quitExam(),
   xback() { xConfirm = ''; redrawOver(); },
   xnext: () => beginSection(),
   xquitearly: () => finishSession(),
-  rfilter(v) { resFilter = FILTERS[v][0]; showResult(); },
+  rfilter(v) {
+    resFilter = FILTERS[v][0];
+    $('rgroups').innerHTML = groupsHtml(store.r);
+    document.querySelectorAll('.rgroup[open]').forEach(fillGroup);
+    app.querySelectorAll('[data-act=rfilter]').forEach((b, i) => b.setAttribute('aria-pressed', i === v));
+  },
 
   // สถิติและการฝึก
+  smode(v) { statMode = v ? 'exam' : 'all'; route(); refocus(`[data-act=smode][data-v="${v}"]`); },
   more() { statsMore += 10; route(); },
   scroll(_, btn) {
     const el = $(btn.dataset.v);
+    if (el?.matches('details')) el.open = true;
     el?.scrollIntoView({block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
   },
   drillwrong: v => startDrill('wrong', v),
@@ -1270,7 +1455,7 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'examfile') importFile(e.target);
-  else if (e.target.name === 'xsub' || e.target.name === 'xlen') setupPick(e.target);
+  else if (e.target.name === 'xsub' || e.target.name === 'xsrc') setupPick(e.target);
 });
 document.addEventListener('keydown', e => {
   if (dlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, textarea')) return;
@@ -1296,7 +1481,10 @@ document.addEventListener('keydown', e => {
 // ช่วงสอบ: กลับมาหน้าจอ ส่งสถิติที่ค้างอยู่ทันที และไม่วาดซ้ำเมื่อเปลี่ยนหน้าที่ซ่อน
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && statsDirty) uploadNow();
+  markTime();
+  if (store.x && document.hidden) save();
 });
+addEventListener('pagehide', () => { if (store.x) { markTime(); save(); } });
 // รายการผลสอบ: เปิดกลุ่มไหนก็โหลดเฉลยของวิชานั้นตอนนั้น
 document.addEventListener('toggle', e => {
   if (e.target.classList?.contains('rgroup') && e.target.open) fillGroup(e.target);

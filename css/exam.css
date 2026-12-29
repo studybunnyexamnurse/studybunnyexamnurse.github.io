@@ -1,0 +1,114 @@
+/* สนามสอบ ผลสอบ และสถิติ ส่วนที่เพิ่มจาก style.css ใช้สีจากตัวแปรเดิมเท่านั้น */
+
+/* ตั้งค่าสนามสอบ */
+@media(min-width:700px){
+  .xsubs,.xsrcs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .xsubs legend,.xsrcs legend{grid-column:1/-1}
+  .xsubs .xcard,.xsrcs .xcard{margin:0}
+  .xall{grid-column:1/-1}
+}
+.xlast{margin:20px 0 0}
+
+/* ระหว่างสอบ: วิชาและนาฬิกาติดขอบบนเสมอ */
+.xtop{position:sticky;top:0;z-index:2;margin:-18px calc(-1 * var(--wpad)) 8px;padding:10px var(--wpad);background:var(--paper);border-radius:28px 28px 0 0}
+.xtop .tag{min-width:0}
+.xtop .tag .tile{flex:none}
+.xtop .clock{flex:none}
+.xtop .short{display:none}
+@media(max-width:699.98px){.xtop .long{display:none}.xtop .short{display:inline}}
+.xroom .ask,.xroom .opts{scroll-margin-top:80px}
+
+/* แถบเตือนเวลา */
+.xwarn{position:fixed;inset:var(--top,80px) 0 auto;z-index:20;width:fit-content;max-width:calc(100% - 32px);height:auto;margin:0 auto;padding:12px 20px;border:2px solid var(--carrot);border-radius:24px;background:color-mix(in srgb,var(--carrot) 22%,var(--paper));color:var(--text);font:600 18px/1.4 var(--display);pointer-events:none}
+.xwarn[hidden]{display:none}
+.xwarn:not([hidden]){display:flex;align-items:center;gap:12px}
+.xwarn svg{flex:none;width:28px;height:28px}
+.xwarn.urgent{border-color:var(--wrong);background:var(--wrongbg);color:var(--wrong)}
+@media(prefers-reduced-motion:no-preference){
+  .xwarn:not([hidden]){animation:warnin .35s ease-out}
+  @keyframes warnin{from{opacity:0;transform:translateY(-24px)}}
+}
+.xout{margin:16px 0 0;font-weight:600}
+
+/* ป้ายผ่านหรือยังไม่ผ่าน */
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 12px 3px 8px;border-radius:999px;background:var(--wrongbg);color:var(--wrong);font:600 15px/1.5 var(--display);white-space:nowrap}
+.badge.ok{background:var(--rightbg);color:var(--right)}
+.badge svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.sbody .badge{justify-self:start;margin-top:6px}
+
+/* ผลสอบ */
+.sm{margin:0;font-size:15px;color:var(--soft)}
+.result .face{flex:none}
+.rcols{display:grid;gap:8px 40px;margin-top:26px}
+.rcols .rareas,.rcols .rcard{margin:0}
+.rareas .rgroup > summary{flex-wrap:wrap;gap:4px 12px;padding:8px 0}
+.rareas .rgroup > summary > span:first-child{flex:1 1 240px}
+.rareas .rgroup > summary .sm{font-family:"Plex Thai Looped",Tahoma,sans-serif;font-weight:400}
+.rgroup .abars{padding:6px 0 4px}
+.rbody > .sm{margin:0 0 10px}
+.ritem .stem1{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.result .rh{margin-top:32px}
+.ritem[open] .stem1{visibility:hidden}
+@media(min-width:960px){
+  .result .rcols:has(.rcard){grid-template-columns:400px minmax(0,1fr);align-items:start}
+}
+
+/* สถิติ */
+.stats > section,.result > section{margin-top:30px}
+.stats > .two{margin-top:30px}
+.smode{margin:10px 0 18px}
+.radar{aspect-ratio:360/420}
+.rl,.rl .rn,.rl .rp{line-height:1.2}
+.rl.thin .rp{font-size:14px}
+.rl{width:30%}
+.rl .rn{text-wrap:balance}
+@media(max-width:360px){.rl{font-size:13px}.rl .rp{font-size:15px}.rl.thin .rp{font-size:13px}}
+.abars li > .btn{margin:6px 0 0}
+.smode .pill{flex:0 1 auto;padding-inline:14px;font-size:15px}
+.stats .rcard{margin-top:0}
+.stats .lead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.subj small{display:block;font:400 16px/1.4 "Plex Thai Looped",Tahoma,sans-serif;color:var(--soft);overflow-wrap:anywhere}
+.notenough .btn{margin-inline:auto}
+.srows b{min-width:3ch;text-align:right}
+
+/* ควรอ่านเพิ่ม */
+.weak > ul{display:grid;gap:14px;margin:0;padding:0;list-style:none}
+.weak > ul > li{min-width:0;padding:16px 18px 18px;border:2px solid var(--line);border-radius:24px}
+.wh{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.wh h3{margin:0;font:700 18px/1.4 var(--display);color:var(--ct)}
+.wh b{font:700 22px/1.2 var(--display)}
+.weak h4{margin:12px 0 2px;font:600 16px/1.5 var(--display)}
+.guide ul{margin:0;padding-left:1.2em;font-size:16px}
+.guide .books{font-size:15px;color:var(--soft);overflow-wrap:anywhere}
+.guide li + li{margin-top:4px}
+.course{margin:12px 0 0;font-size:15px}
+.course b{display:block;font:600 16px/1.5 var(--display)}
+.course a{display:inline-block;padding:8px 0;color:var(--ink)}
+.weak .btn{margin-top:10px}
+
+/* จังหวะการทำข้อสอบ */
+.behave{padding:20px;border-radius:24px;background:var(--sky)}
+.behave > ul{display:grid;gap:10px;margin:12px 0 0;padding:0;list-style:none}
+.behave > ul > li{padding:14px 16px;border-radius:18px;background:var(--paper)}
+.behave > ul strong{font:700 18px/1.4 var(--display);color:var(--wrong)}
+.behave > ul .fine strong{color:var(--right)}
+.behave > ul .plain strong{color:var(--text)}
+.behave li p{margin:2px 0 0}
+.behave summary{display:flex;align-items:center;min-height:44px;margin-top:6px;color:var(--ink);font-weight:600;cursor:pointer}
+.behave .rules{margin:0 0 8px;padding-left:1.2em;font-size:15px}
+.behave .rules li + li{margin-top:4px}
+
+/* แท่งแนวนอนของแต่ละรอบ */
+.hbars{display:grid;gap:14px;margin:12px 0 0;padding:0;list-style:none}
+.hbars .ah{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;font-size:16px}
+.hbars .ah b{font-weight:600}
+.spage .bar{display:block}
+.hbars .bar{margin-top:6px}
+.stats .kind{margin-top:0}
+@media(min-width:960px){
+  .xtop{margin-top:-28px;padding-top:18px}
+  .weak > ul{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  .weak > ul > li{display:flex;flex-direction:column}
+  .weak .btn{align-self:flex-start;margin-top:auto}
+  .weak .course{margin-bottom:12px}
+}
