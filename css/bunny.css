@@ -1,0 +1,16 @@
+/* กระต่ายที่ลูบได้ (js/bunny.js): ปุ่มที่มีหน้าตาเหมือนรูป img เดิม */
+/* ไม่แตะ margin และขนาดของ .bunny ใน style.css เพราะตำแหน่งบนหน้าแรกมาจากตรงนั้น */
+button.bunny{display:block;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;overflow:visible;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;border-radius:24px}
+button.bunny svg{display:block;width:100%;height:auto;overflow:visible}
+button.bunny:focus-visible{outline:3px solid var(--ink);outline-offset:4px}
+
+/* หน้าตาตอนลูบ: ตาปิดยิ้ม ปากแบบรูปหน้าดีใจ แก้มแดงขึ้น */
+.b-arcs{display:none}
+.b-mouth-h{display:none}
+.bunny.is-happy .b-open{display:none}
+.bunny.is-happy .b-arcs{display:inline}
+.bunny.is-happy .b-mouth-n{display:none}
+.bunny.is-happy .b-mouth-h{display:inline}
+.b-cheek{transform-box:fill-box;transform-origin:center;transition:transform .2s ease}
+.bunny.is-happy .b-cheek{transform:scale(1.25)}
+.b-heart{fill:#f28aa5;stroke:#24506b;stroke-width:1.5;stroke-linejoin:round}
