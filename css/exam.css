@@ -112,3 +112,7 @@
   .weak .btn{align-self:flex-start;margin-top:auto}
   .weak .course{margin-bottom:12px}
 }
+
+/* การ์ดแจ้งว่าหน้านี้เปิดไม่ได้ระหว่างสอบ */
+.xblock .xleft{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 12px}
+.xblock .xleft:empty{display:none}

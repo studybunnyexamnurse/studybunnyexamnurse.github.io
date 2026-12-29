@@ -58,16 +58,26 @@ export function mergeProgress(a, b) {
   return win;
 }
 
-// ประวัติรอบ r = [{t, no, done, right}] เก่าไปใหม่ ไม่ซ้ำ no กับ t เก็บ 40 รอบล่าสุด
+// สองเครื่องอยู่คนละรอบ คืนผลของรอบที่แพ้เพื่อเก็บลงประวัติ หรือ null ถ้าไม่มีอะไรต้องเก็บ
+export function lostRound(a, b) {
+  const A = cleanProgress(a), B = cleanProgress(b);
+  if (!A || !B || A.no === B.no) return null;
+  const old = A.no < B.no ? A : B, {done, right} = tally(old);
+  return done ? {t: old.u, no: old.no, done, right} : null;
+}
+
+// ประวัติรอบ r = [{t, no, done, right}] เก่าไปใหม่ รอบละหนึ่งรายการ เก็บ 40 รอบล่าสุด
+// รอบเดียวกันจากสองเครื่อง เก็บชุดที่ทำมากกว่า เท่ากันดูข้อถูก แล้วดูเวลา ผลจึงเหมือนกันไม่ว่ารวมจากฝั่งไหน
+const better = (p, q) => (p.done - q.done) || (p.right - q.right) || (p.t - q.t);
 export function cleanRounds(list) {
   const seen = new Map();
   for (const e of Array.isArray(list) ? list : []) {
     if (!isObj(e) || !Number.isFinite(e.t) || !int(e.no, 1, 9999, 0) || !int(e.done, 1, ITEMS, 0)) continue;
     if (int(e.right, 0, e.done, -1) < 0) continue;
-    const key = e.no + ':' + e.t;
-    if (!seen.has(key)) seen.set(key, {t: e.t, no: e.no, done: e.done, right: e.right});
+    const old = seen.get(e.no);
+    if (!old || better(e, old) > 0) seen.set(e.no, {t: e.t, no: e.no, done: e.done, right: e.right});
   }
-  return [...seen.values()].sort((p, q) => (p.no - q.no) || (p.t - q.t)).slice(-ROUND_MAX);
+  return [...seen.values()].sort((p, q) => p.no - q.no).slice(-ROUND_MAX);
 }
 export const mergeRounds = (a, b) => cleanRounds([...cleanRounds(a), ...cleanRounds(b)]);
 

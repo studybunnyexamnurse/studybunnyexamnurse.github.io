@@ -5,8 +5,8 @@ import {
   signInWithPopup, signOut as fbSignOut,
 } from 'firebase/auth';
 import {
-  collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, getFirestore, increment, serverTimestamp,
-  setDoc, writeBatch,
+  collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, getFirestore, increment, runTransaction,
+  serverTimestamp, setDoc, writeBatch,
 } from 'firebase/firestore/lite';
 import {firebaseConfig} from './config.js';
 
@@ -160,42 +160,49 @@ export async function approve(emails) {
   }
 }
 
-// ยกเลิกสิทธิ์: ลบสิทธิ์กับการเข้าใช้ในชุดเดียวกัน ส่วนสถิติลบแยกต่างหาก
-// ถ้ากฎยังไม่อัปเดต การลบสถิติจะล้มเหลวเงียบ ๆ แต่การยกเลิกสิทธิ์ยังสำเร็จ
+// ยกเลิกสิทธิ์: ลบสิทธิ์กับการเข้าใช้ในชุดเดียวกันก่อน แล้วลบสถิติและโน้ตทีละเอกสาร
+// permission-denied แปลว่ากฎใหม่ยังไม่ได้เผยแพร่ ข้ามไป ส่วนความล้มเหลวอื่นโยน code 'cleanup'
+// เมื่อได้ 'cleanup' สิทธิ์ถูกยกเลิกแล้ว แต่ข้อมูลบางส่วนยังลบไม่หมด เรียกซ้ำได้
 export async function revoke(email) {
   const e = norm(email);
   const batch = writeBatch(db);
   batch.delete(doc(db, 'allow', e));
   batch.delete(doc(db, 'seen', e));
   await batch.commit();
-  try { await deleteDoc(doc(db, 'stats', e)); } catch {}
+  const refs = [doc(db, 'stats', e)];
+  for (let id = 1; id <= SUBJECTS; id++) refs.push(notesRef(e, id));
+  const results = await Promise.allSettled(refs.map(ref => deleteDoc(ref)));
+  const bad = results.find(r => r.status === 'rejected' && r.reason?.code !== 'permission-denied');
+  if (bad) throw Object.assign(new Error('ยกเลิกสิทธิ์แล้ว แต่ลบสถิติหรือโน้ตไม่ครบ'), {code: 'cleanup', cause: bad.reason});
 }
 
 export function decline(email) {
   return deleteDoc(doc(db, 'requests', norm(email)));
 }
 
+// ---------- เอกสารแบบ {at, json} ----------
+// คืน null ถ้ายังไม่มีข้อมูลหรือข้อมูลอ่านไม่ได้ ความล้มเหลวของเครือข่ายหรือกฎโยนออกไป
+function parseJson(snap) {
+  if (!snap.exists()) return null;
+  try { return JSON.parse(snap.data().json); } catch { return null; }
+}
+// อ่าน รวม แล้วเขียนในธุรกรรมเดียว เครื่องอื่นหรือแท็บอื่นที่เขียนแทรกจะไม่ถูกทับ
+// build(remote) อาจถูกเรียกหลายครั้งเมื่อมีการเขียนชนกัน จึงห้ามมีผลข้างเคียง คืนค่าที่เขียนจริง
+function mergeJson(ref, build) {
+  return runTransaction(db, async tx => {
+    const out = build(parseJson(await tx.get(ref)));
+    tx.set(ref, {at: serverTimestamp(), json: JSON.stringify(out)});
+    return out;
+  });
+}
+
 // ---------- สถิติ ----------
-// คืนค่า null ถ้ายังไม่มีข้อมูลหรือข้อมูลอ่านไม่ได้ ส่วนความล้มเหลวของเครือข่ายจะโยนออกไป
-export async function loadStats(email) {
-  const snap = await getDoc(doc(db, 'stats', norm(email)));
-  if (!snap.exists()) return null;
-  try { return JSON.parse(snap.data().json); } catch { return null; }
-}
+const statsRef = email => doc(db, 'stats', norm(email));
+export const loadStats = async email => parseJson(await getDoc(statsRef(email)));
+export const saveStats = (email, build) => mergeJson(statsRef(email), build);
 
-export function saveStats(email, obj) {
-  return setDoc(doc(db, 'stats', norm(email)), {at: serverTimestamp(), json: JSON.stringify(obj)});
-}
-
-// ---------- โน้ต (เจ้าของบัญชีเท่านั้น อาจารย์อ่านไม่ได้) ----------
+// ---------- โน้ต (อ่านได้เฉพาะเจ้าของบัญชี อาจารย์ลบได้แต่อ่านไม่ได้) ----------
 // notes/{อีเมล}/subjects/s{วิชา} = {at, json} โดย json เป็นข้อความ JSON ของ {"ข้อ": {x, t}}
-// ไม่มีข้อมูลหรืออ่านไม่ได้ คืน null ความล้มเหลวของเครือข่ายโยนออกไป
-export async function loadNotes(email, id) {
-  const snap = await getDoc(doc(db, 'notes', norm(email), 'subjects', `s${id}`));
-  if (!snap.exists()) return null;
-  try { return JSON.parse(snap.data().json); } catch { return null; }
-}
-
-export function saveNotes(email, id, obj) {
-  return setDoc(doc(db, 'notes', norm(email), 'subjects', `s${id}`), {at: serverTimestamp(), json: JSON.stringify(obj)});
-}
+const notesRef = (email, id) => doc(db, 'notes', norm(email), 'subjects', `s${id}`);
+export const loadNotes = async (email, id) => parseJson(await getDoc(notesRef(email, id)));
+export const saveNotes = (email, id, build) => mergeJson(notesRef(email, id), build);

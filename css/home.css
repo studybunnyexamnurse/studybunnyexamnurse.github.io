@@ -18,3 +18,16 @@
     48%{transform:translateY(-3px) scale(.98,1.03)}
   }
 }
+
+/* ปรับระยะบนมือถือ */
+.mcard .btn + .btn{margin-top:12px}
+@media(max-width:699.98px){.tabs .tab{padding-inline:2px;font-size:14px;white-space:nowrap}}
+@media(max-width:400px){
+  .top{gap:8px 6px;padding-inline:12px}
+  .home:not(.back){flex-basis:120px}
+  .home.back{padding:4px 14px 4px 10px;gap:6px}
+  .size{gap:2px}
+  .acct .btn{padding-inline:12px}
+}
+.xwarn{text-wrap:balance}
+#app > .crumb{max-width:760px;margin:auto;padding:8px 20px 6px}

@@ -9,13 +9,13 @@ import {
   summary, wrongDrill, wrongItems,
 } from './stats.js';
 import {newSeed, optOrder, order} from './shuffle.js';
-import {cleanProgressMap, fresh, mergeProgress, nextRound, tally} from './progress.js';
+import {cleanProgressMap, fresh, lostRound, mergeProgress, mergeRounds, nextRound, tally} from './progress.js';
 import {
   notesCard, notesFlush, notesInit, notesMarks, notesPage, notesStart, notesStop,
 } from './notes.js';
 import {
   FAST_SEC, MINUTES, SLOW_SEC, addTime, answer as setAnswer, areaScore, blanks, dueWarning, examOrder, examRecord, finished,
-  firstBlank, newSession, passOk, remaining, startSection, submitSection, sumBehaviour, timeUp, toggleFlag, totals,
+  firstBlank, newSession, passOk, pickSession, remaining, stamp, startSection, submitSection, sumBehaviour, timeUp, toggleFlag, totals,
 } from './exam.js';
 import {
   CHANGE_SHARE, CODES, FAST_PASS, FAST_SHARE, LAST_EXAMS, MIN_BEHAVE, MIN_EXAM_AREA, MIN_RESULT_AREA, SLOW_SHARE, changeOutcome,
@@ -49,25 +49,56 @@ const inApp = () => level === 'owner' || level === 'approved';
 
 // ---------- ความคืบหน้า (เก็บในเบราว์เซอร์ แยกตามอีเมล) ----------
 // s[วิชา] = ความคืบหน้ารอบปัจจุบัน รูปแบบอยู่ใน progress.js
-let store = {fs: 18, s: {}, x: null, r: null}; // x = สนามสอบที่กำลังทำ r = ผลสอบล่าสุด
+// x = สนามสอบที่กำลังทำ r = ผลสอบล่าสุด gone = เวลาเริ่มของการสอบที่จบหรือเลิกแล้ว แท็บอื่นที่ยังถือชุดเก่าจะไม่เอากลับมา
+const blankStore = (fs = 18) => ({fs, s: {}, x: null, r: null, gone: []});
+let store = blankStore();
 let progressOwner = '';  // อีเมลที่ความคืบหน้าถูกโหลดอยู่ ว่างถ้ายังไม่ได้เข้าระบบ
+// เขียนลงเครื่อง จำไว้ว่าคีย์ไหนเขียนไม่ได้ (พื้นที่เต็มหรือถูกปิด) เพื่อบอกในหน้าสถิติ
+const badDisk = new Set();
+function put(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); badDisk.delete(k); } catch { badDisk.add(k); }
+}
+const storeKey = email => KEY + ':' + email;
+function readStore(email) {
+  try {
+    const v = JSON.parse(localStorage.getItem(storeKey(email)));
+    if (!v || typeof v !== 'object') return null;
+    return {...blankStore(v.fs || 18), last: v.last, s: cleanProgressMap(v.s), x: v.x || null, r: v.r || null, gone: Array.isArray(v.gone) ? v.gone : []};
+  } catch { return null; }
+}
+// รวมความคืบหน้าสองชุดของวิชา ถ้าอยู่คนละรอบ เก็บผลของรอบที่เก่ากว่าลงประวัติ
+function mergeRound(id, a, b) {
+  const lost = statsOwner && lostRound(a, b), sk = 's' + id;
+  if (lost) st.r[sk] = mergeRounds(st.r[sk], [lost]);
+  return mergeProgress(a, b);
+}
+// รับสิ่งที่แท็บอื่นเขียนไว้ วิชาที่เปิดอยู่ไม่เปลี่ยนใต้มือ คืนชุดที่อ่านได้
+function pullStore() {
+  const disk = progressOwner ? readStore(progressOwner) : null;
+  if (!disk) return null;
+  for (const id of Object.keys(disk.s)) if (Number(id) !== subject) store.s[id] = mergeRound(id, store.s[id], disk.s[id]);
+  store.gone = [...new Set([...disk.gone, ...store.gone])].sort((a, b) => a - b).slice(-20);
+  const x = pickSession(store.x, disk.x, store.gone);
+  if (x && x !== store.x && x.start === store.x?.start && x.k === store.x.k) x.i = store.x.i; // แต่ละแท็บดูคนละข้อได้
+  store.x = x;
+  if ((disk.r?.fin || 0) > (store.r?.fin || 0)) store.r = disk.r;
+  return disk;
+}
 const save = () => {
   if (!progressOwner) return;
-  try { localStorage.setItem(KEY + ':' + progressOwner, JSON.stringify(store)); } catch {}
+  const disk = pullStore(), s = {...store.s};
+  if (subject && disk?.s[subject]) s[subject] = mergeRound(subject, s[subject], disk.s[subject]);
+  put(storeKey(progressOwner), {...store, s});
 };
 function loadProgress(email) {
   if (progressOwner === email) return;
   progressOwner = email;
-  store = {fs: 18, s: {}};
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY + ':' + email));
-    if (v && typeof v === 'object') store = {fs: v.fs || 18, last: v.last, s: cleanProgressMap(v.s), x: v.x || null, r: v.r || null};
-  } catch {}
+  store = readStore(email) ?? blankStore();
   applyFs();
 }
 function forgetProgress() {
   progressOwner = '';
-  store = {fs: store.fs, s: {}, x: null, r: null};
+  store = blankStore(store.fs);
 }
 const progress = id => store.s[id] ||= fresh();
 const count = id => tally(store.s[id]);
@@ -124,7 +155,7 @@ function showHome() {
         <span class="state">${done ? `รอบที่ ${no} ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : no > 1 ? `รอบที่ ${no} ยังไม่ได้เริ่ม` : 'ยังไม่ได้เริ่ม'}</span>
         ${segs(id)}</span></a></li>`;
     }).join('')}</ul>
-    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''} โน้ตมีแค่คุณที่เห็น อาจารย์เปิดดูไม่ได้</p>
+    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''} เว็บไม่แสดงโน้ตของคุณให้อาจารย์หรือคนอื่นเห็น</p>
   </div>`;
   mountBunny(app.querySelector('img.bunny'));
 }
@@ -141,7 +172,7 @@ const missingHtml = () => `<div class="msg" role="alert"><div class="mcard">${OO
 
 async function openSubject(id) {
   subject = null; data = null;
-  const g = gen, stale = () => g !== gen || location.hash !== '#s' + id;
+  const g = gen, stale = () => g !== gen || !!store.x || location.hash !== '#s' + id;
   document.title = `${SUBJECTS[id - 1]} | ${SITE}`;
   if (!cache.has(id)) {
     app.innerHTML = `<div class="msg" role="status"><div class="mcard"><img class="face" src="img/bunny-happy.svg" alt=""><p>กำลังเปิดข้อสอบวิชา${esc(SUBJECTS[id - 1])}</p></div></div>`;
@@ -168,6 +199,12 @@ async function openSubject(id) {
   if (stale()) return; // ผู้ใช้เปลี่ยนหน้าไประหว่างโหลด
   pullProgress(); // วิชานี้ยังไม่เปิด รับความคืบหน้าล่าสุดจากบัญชีได้
   subject = id; data = cache.get(id); store.last = id; confirming = ''; save();
+  if (openAt?.sid === id) { // มาจากหน้าโน้ต หาตำแหน่งหลังรับลำดับล่าสุดแล้ว
+    progress(id).i = orderOf(progress(id).sh).indexOf(openAt.n);
+    if (remoteOk) { touch(id); statsDirty = true; }
+    save();
+  }
+  openAt = null;
   showWhy = false;
   setNo = Math.floor(progress(id).i / SET);
   render();
@@ -281,11 +318,18 @@ function pickerHtml() {
     <div class="reset" data-w="pick">${roundHtml('pick')}</div></div>`;
 }
 function drawPicker() {
-  const side = app.querySelector('.side');
-  if (side) side.innerHTML = pickerHtml();
+  const pick = app.querySelector('.side .pick'); // การ์ดโน้ตที่อยู่เหนือแผงต้องไม่หาย
+  if (pick) pick.outerHTML = pickerHtml();
   const fin = app.querySelector('.fin .reset');
   if (fin) fin.innerHTML = roundHtml('fin');
   if (dlg.open) dlg.innerHTML = pickerHtml() + '<button type="button" class="btn close" data-act="close">ปิด</button>';
+}
+// เปิดหน้าต่าง ตั้งชื่อให้ตรงกับเนื้อหาสำหรับโปรแกรมอ่านจอ
+function openDlg(label, html) {
+  dlg.setAttribute('aria-label', label);
+  dlg.innerHTML = html;
+  dlg.showModal();
+  dlg.scrollTop = 0;
 }
 const refocus = act => (dlg.open ? dlg : app).querySelector(act)?.focus({preventScroll: true});
 
@@ -295,10 +339,11 @@ const currentItem = () => {
   const p = progress(subject);
   return orderOf(p.sh)[p.i];
 };
-// เปิดข้อจากหน้าโน้ต ตั้งตำแหน่งของวิชานั้นตามลำดับที่ใช้อยู่ แล้วไปหน้าทำข้อ
+// เปิดข้อจากหน้าโน้ต จำเลขข้อไว้ก่อน ตำแหน่งขึ้นกับลำดับซึ่งอาจเปลี่ยนจากเครื่องอื่น openSubject จึงเป็นคนคำนวณ
+let openAt = null;
 function openItem(sid, n) {
-  const p = progress(sid);
-  p.i = orderOf(p.sh).indexOf(n); save(); location.hash = '#s' + sid;
+  openAt = {sid, n};
+  navTo('#s' + sid);
 }
 // ไปที่ตำแหน่ง pos ในลำดับปัจจุบัน
 function go(pos) {
@@ -454,6 +499,7 @@ function onAccount(user) {
   studentEmail = ''; studentSt = undefined; studentErr = false;
   clearTimeout(statsTimer); statsTimer = 0;
   st = emptyStats(); statsOwner = ''; statsReady = false; remoteOk = false; statsErr = false; statsDirty = false;
+  badDisk.clear(); openAt = null; studentBusy = '';
   if (user) checkAccess();
   else { level = 'signedout'; route(); }
 }
@@ -467,8 +513,13 @@ async function signInNow(btn) {
   }
 }
 
-async function signOutNow() {
-  try { await signOut(); }
+// ส่งสถิติและโน้ตที่ค้างก่อนออก รอไม่เกิน 3 วินาที ที่ส่งไม่ทันยังอยู่ในเครื่อง
+async function signOutNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await Promise.race([Promise.allSettled([uploadNow(), notesFlush()]), new Promise(done => setTimeout(done, 3000))]);
+    await signOut();
+  }
   catch { gateMsg = 'ออกจากระบบไม่สำเร็จ ลองอีกครั้ง'; route(); }
 }
 
@@ -520,18 +571,24 @@ async function loadPeople() {
 }
 
 // รันการเปลี่ยนแปลงหนึ่งครั้ง ปิดปุ่มระหว่างทำ แล้วโหลดรายชื่อใหม่
+// fail คือข้อความ หรือฟังก์ชันที่รับข้อผิดพลาดแล้วคืน peopleNote
 async function mutate(btn, job, ok, fail) {
   if (btn) btn.disabled = true;
   peopleNote = null;
   try {
     await job();
     if (ok) peopleNote = {text: ok, bad: false};
-  } catch {
-    peopleNote = {text: fail, bad: true};
+  } catch (e) {
+    peopleNote = typeof fail === 'function' ? fail(e) : {text: fail, bad: true};
   }
   revokeEmail = '';
   await loadPeople();
 }
+
+// สิทธิ์ถูกยกเลิกแล้วแต่ลบข้อมูลไม่ครบ แถวหายไปจากรายชื่อ จึงมีปุ่มลองอีกครั้งในข้อความ
+const revokeFail = email => e => (e?.code === 'cleanup'
+  ? {text: 'ยกเลิกสิทธิ์แล้ว แต่ลบสถิติไม่สำเร็จ ลองอีกครั้ง', bad: true, retry: email}
+  : {text: 'ยกเลิกสิทธิ์ไม่สำเร็จ ลองอีกครั้ง', bad: true});
 
 const askRow = p => `<li>
   <span class="who"><span class="name">${esc(p.name || 'ไม่ระบุชื่อ')}</span>${esc(p.email)}</span>
@@ -554,7 +611,8 @@ function renderPeople() {
   if (!onPeoplePage()) return;
   addText = $('emails')?.value ?? addText; // เก็บข้อความที่พิมพ์ค้างไว้เมื่อวาดหน้าใหม่
   const allowed = people?.allowed ?? [], asking = people?.asking ?? [];
-  const note = peopleNote ? `<p class="pmsg" role="${peopleNote.bad ? 'alert' : 'status'}">${esc(peopleNote.text)}</p>` : '';
+  const note = peopleNote ? `<p class="pmsg" role="${peopleNote.bad ? 'alert' : 'status'}">${esc(peopleNote.text)}</p>${peopleNote.retry
+    ? `<p><button type="button" class="btn" data-act="revoke-yes" data-e="${esc(peopleNote.retry)}">ลบสถิติอีกครั้ง</button></p>` : ''}` : '';
   const askList = people === null ? '<p class="empty">กำลังโหลด</p>'
     : asking.length ? `<ul class="plist">${asking.map(askRow).join('')}</ul>` : '<p class="empty">ไม่มีคำขอใหม่</p>';
   const usedCount = allowed.filter(p => p.seen).length;
@@ -638,17 +696,23 @@ async function importFile(input) {
 
 // ---------- สถิติ (เก็บในบัญชี และเก็บในเครื่องไว้ก่อน) ----------
 let st = emptyStats();
-let statsOwner = '', statsReady = false, remoteOk = false, statsPrior = false;
-let statsErr = false, statsDirty = false, statsBusy = false, statsTimer = 0, statsMore = 10;
+let statsOwner = '', statsReady = false, remoteOk = false;
+let statsErr = false, statsDirty = false, statsRun = null, statsTimer = 0, statsMore = 10;
 const statsKey = e => KEY + '.st:' + e;
 function readLocal(e) {
   try { const v = JSON.parse(localStorage.getItem(statsKey(e))); return v ? clean(v) : null; } catch { return null; }
 }
+// รับสถิติที่แท็บอื่นเก็บไว้ในเครื่องเดียวกัน เรียกก่อนนับข้อใหม่และก่อนเขียนเสมอ
+function pullLocal() {
+  const disk = statsOwner && readLocal(statsOwner);
+  if (disk) st = mergeStats(st, disk);
+}
 function saveLocal() {
   if (!statsOwner) return;
-  try { localStorage.setItem(statsKey(statsOwner), JSON.stringify(st)); } catch {}
+  pullLocal();
+  put(statsKey(statsOwner), st);
 }
-// ครั้งแรกที่ยังไม่มีสถิติทั้งในเครื่องและในบัญชี นับจากความคืบหน้าของโหมดฝึก ทุกข้อนับว่าทำครั้งเดียว
+// ครั้งแรกที่ยังไม่มีสถิติในเครื่อง นับจากความคืบหน้าของโหมดฝึก ทุกข้อนับว่าทำครั้งเดียว
 function seedFromProgress() {
   const out = emptyStats();
   for (const [sid, p] of Object.entries(store.s || {})) {
@@ -667,22 +731,32 @@ const redrawStats = () => { if (location.hash.startsWith('#stats')) route(); };
 function touch(id) {
   const p = progress(id), sk = 's' + id;
   p.u = Math.max(Date.now(), p.u + 1);
-  if (statsOwner) st.p[sk] = mergeProgress(p, st.p[sk]);
+  if (statsOwner) st.p[sk] = mergeRound(id, p, st.p[sk]);
 }
 // รับความคืบหน้าจากสถิติที่รวมแล้ว ยกเว้นวิชาที่เปิดอยู่ คืน true ถ้ามีอะไรเปลี่ยน
 function pullProgress() {
   let changed = false;
   if (!statsOwner) return changed;
   for (let id = 1; id <= SUBJECTS.length; id++) {
-    const mine = store.s[id], both = mergeProgress(mine, st.p['s' + id]);
+    const mine = store.s[id], both = mergeRound(id, mine, st.p['s' + id]);
     if (!both || (!both.u && !tally(both).done)) continue;
     st.p['s' + id] = both;
-    if (id === subject || (mine && canon(mine) === canon(both))) continue;
+    if (id === subject) { if (both.no > mine.no) newerRound(both); continue; }
+    if (mine && canon(mine) === canon(both)) continue;
     store.s[id] = mergeProgress(both, null); // สำเนาแยก ไม่ใช้วัตถุร่วมกับสถิติ
     changed = true;
   }
   if (changed) save();
   return changed;
+}
+// วิชาที่เปิดอยู่เริ่มรอบใหม่ไปแล้วในเครื่องหรือแท็บอื่น เปิดรอบนั้นแทน
+function newerRound(p) {
+  notesFlush();
+  store.s[subject] = mergeProgress(p, null);
+  setNo = Math.floor(p.i / SET); showWhy = false; confirming = '';
+  if (dlg.open) dlg.close();
+  render();
+  toast(`เริ่มรอบที่ ${p.no} จากอีกหน้าจอแล้ว เปิดรอบล่าสุดให้`);
 }
 // หน้าแรกแสดงความคืบหน้า วาดใหม่เมื่อได้ของเครื่องอื่นมา โดยไม่เลื่อนจอ
 const redrawHome = () => {
@@ -696,8 +770,7 @@ const redrawHome = () => {
 function startStats(email, g) {
   clearTimeout(statsTimer); statsTimer = 0;
   statsOwner = email; statsReady = false; remoteOk = false; statsErr = false; statsDirty = false;
-  statsPrior = !!readLocal(email);
-  st = readLocal(email) ?? emptyStats();
+  st = readLocal(email) ?? seedFromProgress(); // ข้อที่นับซ้ำกับของบัญชีไม่บวกกัน เพราะการรวมใช้ชุดที่ทำมากครั้งกว่า
   syncStats(email, g);
 }
 async function syncStats(email, g) {
@@ -706,14 +779,12 @@ async function syncStats(email, g) {
   try { remote = await loadStats(email); }
   catch {
     if (g !== gen) return;
-    statsErr = true; statsReady = true; saveLocal();
+    statsErr = true; statsReady = true; statsDirty = true; saveLocal();
     return redrawStats();
   }
   if (g !== gen) return;
   remote = remote ? clean(remote) : null;
-  const base = readLocal(email) ?? st;
-  st = !statsPrior && !remote ? mergeStats(seedFromProgress(), base) : mergeStats(base, remote);
-  statsPrior = true;
+  st = mergeStats(st, remote);
   const pulled = pullProgress();
   remoteOk = true; statsReady = true; statsErr = false;
   saveLocal();
@@ -722,44 +793,41 @@ async function syncStats(email, g) {
   if (pulled) redrawHome();
   if (canon(st) !== shown) redrawStats();
 }
-// ส่งขึ้นบัญชีหลังเปลี่ยนแปลง 20 วินาที หรือทันทีหลังสอบ ยังไม่เคยอ่านบัญชีได้ต้องอ่านก่อนเขียนเสมอ
+// ส่งขึ้นบัญชีไม่เกินทุก 3 นาที (โควตาฟรีของ Firebase มีจำกัด) และเมื่อซ่อนหน้า ออกจากระบบ หรือทันทีหลังสอบ ยังไม่เคยอ่านบัญชีได้ต้องอ่านก่อนเขียนเสมอ
 function scheduleUpload() {
   if (!statsOwner) return;
   statsDirty = true; saveLocal();
-  clearTimeout(statsTimer);
-  statsTimer = setTimeout(uploadNow, 20000);
+  statsTimer ||= setTimeout(uploadNow, 180000);
 }
-async function uploadNow() {
+// คืน promise ที่จบเมื่อส่งเสร็จหรือล้มเหลว ส่งทีละครั้ง ถ้ากำลังส่งอยู่จะต่อคิว
+function uploadNow() {
   clearTimeout(statsTimer); statsTimer = 0;
-  if (!statsDirty || statsBusy || !statsOwner) return;
-  const g = gen, email = statsOwner, before = statsErr;
-  statsBusy = true;
+  if (statsRun) return statsRun.then(() => (statsDirty && !statsErr ? uploadNow() : undefined));
+  if (!statsDirty || !statsOwner) return Promise.resolve();
+  statsRun = uploadOnce().finally(() => { statsRun = null; });
+  return statsRun;
+}
+async function uploadOnce() {
+  const g = gen, email = statsOwner, before = statsErr, mine = st;
   try {
-    if (!remoteOk) {
-      const remote = await loadStats(email);
-      if (g !== gen) return;
-      st = mergeStats(st, remote ? clean(remote) : null);
-      remoteOk = true;
-      pullProgress();
-      saveLocal();
-    }
-    const json = canon(st);
-    await saveStats(email, st);
+    // อ่าน รวม แล้วเขียนในธุรกรรมเดียว บัญชีเปลี่ยนระหว่างส่งจะใช้ชุดของบัญชีเดิมเท่านั้น
+    const wrote = await saveStats(email, remote => mergeStats(g === gen ? st : mine, remote));
     if (g !== gen) return;
-    if (canon(st) === json) statsDirty = false;
-    statsErr = false;
+    st = mergeStats(st, wrote); // คำตอบที่ทำระหว่างส่งยังอยู่
+    remoteOk = true; statsErr = false;
+    if (pullProgress()) redrawHome();
+    saveLocal();
+    statsDirty = canon(st) !== canon(clean(wrote));
   } catch {
     if (g !== gen) return;
     statsErr = true;
-  } finally {
-    statsBusy = false;
   }
-  if (g !== gen) return;
   if (statsDirty && !statsErr) scheduleUpload(); // เปลี่ยนระหว่างส่ง ให้ส่งรอบถัดไป
   if (before !== statsErr) redrawStats();
 }
 function recordAnswer(id, n, choice, ok) {
   if (!statsOwner) return;
+  pullLocal();
   recordItem(st, id, n, choice, ok);
   scheduleUpload();
 }
@@ -770,7 +838,7 @@ function withItems(id, draw) {
   if (cache.has(id)) return draw();
   const g = gen, h = location.hash;
   app.innerHTML = loadingHtml('กำลังเปิดข้อสอบวิชา' + SUBJECTS[id - 1]);
-  ensureItems(id).then(() => { if (g === gen && location.hash === h) draw(); },
+  ensureItems(id).then(() => { if (g !== gen || location.hash !== h) return; if (blocked()) route(); else draw(); },
     e => { if (g === gen && location.hash === h) app.innerHTML = loadErrHtml(e); });
 }
 const loadingHtml = text => `<div class="msg" role="status"><div class="mcard"><img class="face" src="img/bunny-happy.svg" alt=""><p>${esc(text)}</p></div></div>`;
@@ -794,14 +862,37 @@ let xMark = 0, xSaved = 0; // เวลาที่เริ่มเห็น�
 let statMode = 'all';      // หน้าสถิติ: all ทุกโหมด หรือ exam เฉพาะสอบจำลอง
 let xTimerId = 0, xNext = 0, xBusy = false, xConfirm = '';
 let drill = null, resFilter = 'wrong';
-let studentEmail = '', studentSt = undefined, studentBusy = false, studentErr = false;
+let studentEmail = '', studentSt = undefined, studentBusy = '', studentErr = false;
 const TOTAL_MIN = Object.values(MINUTES).reduce((s, v) => s + v, 0);
 const runningNow = () => !!store.x && location.hash === '#exam';
-const examBanner = () => {
-  const x = store.x;
-  return `<div class="xbanner"><p>${x.end ? `กำลังสอบอยู่ เหลือเวลา <span class="clock" data-clock>${mmss(remaining(x, Date.now()))}</span>` : 'กำลังสอบอยู่ พักระหว่างวิชา'}</p>
+const leftHtml = x => (x.end ? `<span>เหลือเวลา</span> <span class="clock" data-clock>${mmss(remaining(x, Date.now()))}</span>` : x.k ? '<span>พักระหว่างวิชา</span>' : '');
+const examBanner = () => `<div class="xbanner"><p><span>กำลังสอบอยู่</span> ${leftHtml(store.x)}</p>
     <a class="btn main" href="#exam">กลับไปสอบ</a></div>`;
-};
+// หน้าที่มีเฉลยหรือโน้ต เปิดไม่ได้จนกว่าจะส่งข้อสอบ รวมช่วงพักระหว่างวิชา
+const blocked = () => !!store.x && /^#(s[1-8]$|drill|stats|student|notes|result)/.test(location.hash);
+function showBlocked() {
+  document.title = `กำลังสอบอยู่ | ${SITE}`;
+  app.innerHTML = `<div class="msg"><div class="mcard xblock"><img class="face" src="img/bunny.svg" alt="">
+    <p><strong>กำลังสอบอยู่ เฉลยและโน้ตจะเปิดได้หลังส่งข้อสอบ</strong></p>
+    <p class="xleft">${leftHtml(store.x)}</p>
+    <a class="btn main" href="#exam">กลับไปสอบ</a></div></div>`;
+  scrollTo(0, 0);
+}
+// สนามสอบเดียวกัน วิชาเดียวกัน และนาฬิกาเดียวกันหรือไม่
+const xPlace = x => (x ? `${x.start}:${x.k}:${x.end}` : '');
+// อ่านสนามสอบล่าสุดก่อนแก้ทุกครั้ง คืน null ถ้าแท็บอื่นส่ง เลิก หรือไปวิชาถัดไปแล้ว ซึ่งจะวาดหน้าใหม่ให้
+function freshX() {
+  const old = store.x;
+  pullStore();
+  if (xPlace(store.x) === xPlace(old)) return store.x;
+  xMoved(old);
+  return null;
+}
+function xMoved(old) {
+  xMark = 0; xConfirm = '';
+  if (!store.x && old && location.hash === '#exam' && store.r?.start === old.start) return navTo('#result');
+  if (location.hash !== '#people') route();
+}
 
 function examPage() {
   const x = store.x;
@@ -842,15 +933,17 @@ function renderSetup() {
     </div>
     ${store.r ? '<p class="xlast"><a class="btn" href="#result">ผลสอบครั้งล่าสุด</a></p>' : ''}
     ${hist.length ? `<section class="hist" aria-labelledby="hist-h"><h2 id="hist-h">สอบย้อนหลัง</h2><ul>${hist.map(r => `<li>
-      <span>${esc(shortDate(r.t))}</span><span>${esc(r.id ? SUBJECTS[r.id - 1] : 'สอบครบ 8 วิชา')}</span><b>${r.ok} จาก ${r.n} ข้อ</b></li>`).join('')}</ul></section>` : ''}`, 'xsetup');
+      <span>${esc(shortDate(r.t))}</span><span>${esc(examName(r.id, Object.keys(r.by).length))}</span><b>${r.ok} จาก ${r.n} ข้อ</b></li>`).join('')}</ul></section>` : ''}`, 'xsetup');
 }
 function setupPick(el) {
   if (el.name === 'xsub') setup.sub = el.value; else setup.src = el.value;
 }
 function startExam() {
+  pullStore(); pullLocal();
   if (store.x) return examPage();
   const all = setup.sub === 'all';
   store.x = newSession({all, id: all ? 0 : Number(setup.sub), src: setup.src, st, areas: AREAS, count: TEST_N});
+  stamp(store.x);
   save();
   examPage();
   scrollTo(0, 0);
@@ -860,8 +953,10 @@ function beginSection() {
   const x = store.x;
   if (!x) return;
   withItems(x.secs[x.k].id, () => {
-    if (store.x !== x) return examPage();
-    if (!x.end) { startSection(x, Date.now()); xMark = 0; save(); }
+    if (!store.x) return examPage();
+    const now = freshX();
+    if (!now) return;
+    if (!now.end) { startSection(now, Date.now()); stamp(now); xMark = 0; save(); }
     examPage();
   });
 }
@@ -914,11 +1009,11 @@ function xOverHtml(inDialog) {
       <button type="button" class="btn main" data-act="xsubmit">ส่งข้อสอบ</button>
       <button type="button" class="btn" data-act="xback">กลับไปทำต่อ</button></div>`;
   } else if (xConfirm === 'quit') {
-    action = `<div class="confirm"><p>เลิกแล้วคำตอบรอบนี้จะไม่ถูกนับ</p>
+    action = `<div class="confirm"><p>${x.k ? 'เลิกแล้ววิชานี้จะไม่ถูกนับ ส่วนวิชาที่ส่งแล้วยังนับอยู่' : 'เลิกแล้วคำตอบครั้งนี้จะไม่ถูกนับ'}</p>
       <button type="button" class="btn danger" data-act="xquit">เลิกสอบ</button>
       <button type="button" class="btn" data-act="xback">กลับไปทำต่อ</button></div>`;
   } else {
-    action = `${blank ? `<button type="button" class="btn main xsend" data-act="xblank">เหลืออีก ${blank} ข้อ</button>`
+    action = `${blank ? `<button type="button" class="btn main xsend" data-act="xblank">ไปข้อที่ยังไม่ทำ (${blank})</button>`
       : `<button type="button" class="btn main xsend" data-act="xask">${x.all ? 'ส่งวิชานี้' : 'ส่งข้อสอบ'}</button>`}
       <button type="button" class="btn quit" data-act="xquitask">เลิกสอบ</button>`;
   }
@@ -938,40 +1033,38 @@ function redrawOver() {
 function xOpenOver() {
   xConfirm = '';
   if (matchMedia('(min-width:960px)').matches) return app.querySelector('.side .xsend')?.focus();
-  dlg.innerHTML = xOverHtml(true);
-  dlg.showModal();
-  dlg.scrollTop = 0;
+  openDlg('ตรวจก่อนส่ง', xOverHtml(true));
 }
 function xAnswer(i) {
-  const x = store.x;
+  const x = freshX();
   if (!x || !x.end || timeUp(x, Date.now())) return;
   markTime();
   if (!setAnswer(x, x.i, examOrder(x, x.secs[x.k].qs[x.i])[i])) return; // i คือช่องที่แสดง
-  save();
+  stamp(x); save();
   renderRunning();
   refocus(`[data-act=xans][data-v="${i}"]`);
 }
 function xFlag() {
-  const x = store.x;
+  const x = freshX();
   if (!x || !x.end) return;
   toggleFlag(x, x.i);
-  save();
+  stamp(x); save();
   renderRunning();
   refocus('[data-act=xflag]');
 }
 function xGo(v) {
-  const x = store.x;
+  const x = freshX();
   if (!x || !x.end || !(v >= 0 && v < x.secs[x.k].qs.length)) return;
   markTime();
   if (dlg.open) dlg.close();
-  x.i = v; save();
+  x.i = v; stamp(x); save();
   renderRunning();
   scrollTo(0, 0);
   $('stem')?.focus({preventScroll: true});
 }
 // ส่งวิชาปัจจุบัน at คือเวลาที่ส่ง ต้องทำครบทุกข้อก่อน ยกเว้นหมดเวลาแล้ว
 function submitCurrent(at) {
-  const x = store.x, sec = x?.secs[x.k];
+  const x = freshX(), sec = x?.secs[x.k];
   if (!sec || !x.end || (blanks(sec) && !timeUp(x, at))) return;
   markTime(); xMark = 0;
   hideWarn();
@@ -980,30 +1073,37 @@ function submitCurrent(at) {
   if (dlg.open) dlg.close();
   submitSection(x, at, items);
   if (sec.out) $('xlive').textContent = 'หมดเวลาแล้ว ระบบส่งข้อสอบให้';
+  stamp(x);
+  if (finished(x)) return finishSession(); // บันทึกครั้งเดียวพร้อมผล แท็บอื่นไม่เห็นสภาพกลางคัน
   save();
-  if (finished(x)) return finishSession();
   route();
 }
 // จบการสอบ บันทึกคำตอบของวิชาที่ส่งแล้วลงสถิติ และผลสอบล่าสุด
 function finishSession() {
   const x = store.x;
   if (!x) return;
-  const now = Date.now(), done = x.secs.filter(s => s.done);
-  x.fin = now;
-  if (statsOwner) {
+  const done = x.secs.filter(s => s.done);
+  x.fin = Date.now();
+  // บันทึกว่าการสอบนี้จบแล้วก่อนนับสถิติ แท็บอื่นที่ยังถือชุดเก่าจะไม่นับซ้ำ
+  store.r = x; store.x = null; store.gone.push(x.start); resFilter = 'wrong'; xConfirm = ''; xMark = 0;
+  hideWarn();
+  save();
+  pullLocal();
+  if (statsOwner && !st.x.some(r => r.t === x.start)) {
     for (const sec of done) sec.qs.forEach((n, p) => recordItem(st, sec.id, n, sec.a[p] ?? -1, sec.c[p] === 1));
-    addExam(st, examRecord(x, AREAS, now));
+    addExam(st, examRecord(x, AREAS));
     scheduleUpload();
     uploadNow();
   }
-  store.r = x; store.x = null; resFilter = 'wrong';
-  save();
   stopTick();
   navTo('#result');
 }
 function quitExam() {
+  const x = freshX();
+  if (!x) return;
+  if (x.secs.some(s => s.done)) return finishSession(); // วิชาที่ส่งแล้วยังนับ
   xConfirm = '';
-  store.x = null; xMark = 0; hideWarn();
+  store.gone.push(x.start); store.x = null; xMark = 0; hideWarn();
   save();
   stopTick();
   navTo('#exam');
@@ -1024,12 +1124,16 @@ function tick() {
     el.classList.toggle('urgent', ms < 60000);
   });
   markTime();
-  if (now - xSaved > 10000) { xSaved = now; save(); } // เวลารายข้อ ไม่ต้องบันทึกทุกวินาที
+  if (xMark && now - xSaved > 10000) { // เวลารายข้อ ไม่ต้องบันทึกทุกวินาที เฉพาะแท็บที่กำลังทำข้ออยู่
+    xSaved = now;
+    if (freshX() !== x) return; // แท็บอื่นแก้ใหม่กว่า รอบหน้าใช้ชุดนั้น
+    stamp(x); save();
+  }
   if (xMark || (dlg.open && !document.hidden && runningNow())) { // เตือนเฉพาะตอนที่เห็นหน้าสอบอยู่
     const left = dueWarning(x, now);
-    if (left) { save(); showWarn(left, blanks(x.secs[x.k])); }
+    if (left) { stamp(x); save(); showWarn(left, blanks(x.secs[x.k])); }
   }
-  if (timeUp(x, now) && (location.hash === '#exam' || location.hash === '') && now >= xNext) settle();
+  if (timeUp(x, now) && location.hash !== '#people' && now >= xNext) settle();
 }
 // นับเวลาที่เห็นข้อปัจจุบัน เรียกก่อนเปลี่ยนข้อ ก่อนส่ง และทุกวินาที ไม่นับตอนซ่อนหน้าจอหรือเปิดแผงดูทุกข้อ
 function markTime() {
@@ -1070,8 +1174,8 @@ async function settle() {
     return;
   }
   finally { xBusy = false; }
-  if (g !== gen || store.x !== x || !timeUp(x, Date.now())) return;
-  submitCurrent(x.end);
+  if (g !== gen || !store.x || !timeUp(store.x, Date.now()) || store.x.secs[store.x.k].id !== sid) return;
+  submitCurrent(store.x.end);
 }
 
 // ---------- ผลสอบ ----------
@@ -1085,6 +1189,8 @@ const badge = (ok, n) => {
   const yes = passOk(ok, n);
   return `<span class="badge ${yes ? 'ok' : 'no'}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${yes ? 'M3 8.5l3.2 3.2L13 5' : 'M4 4l8 8M12 4l-8 8'}"/></svg>${yes ? 'ผ่าน 60%' : 'ยังไม่ผ่าน'}</span>`;
 };
+// ชื่อการสอบ id 0 คือสอบหลายวิชา n คือจำนวนวิชาที่ส่งจริง
+const examName = (id, n) => (id ? SUBJECTS[id - 1] : n < SUBJECTS.length ? `สอบ ${n} จาก ${SUBJECTS.length} วิชา` : 'สอบครบ 8 วิชา');
 const groupsHtml = r => r.secs.filter(s => s.done).map(sec => {
   const n = filterPositions(sec, resFilter).length;
   return n ? `<details class="rgroup" data-sid="${sec.id}" ${r.all ? '' : 'open'}>
@@ -1099,7 +1205,8 @@ function showResult() {
   const pct = t.n ? Math.round(t.ok * 100 / t.n) : 0;
   document.title = `ผลสอบ | ${SITE}`;
   const late = done.filter(s => s.out);
-  const lateLine = late.length ? `<p class="xout">หมดเวลาแล้ว ระบบส่งข้อสอบให้${single ? '' : ` ในวิชา${late.map(s => esc(SHORT[s.id - 1])).join(' ')}`} ข้อที่ว่าง ${late.reduce((n, s) => n + blanks(s), 0)} ข้อนับว่าผิด</p>` : '';
+  const lateBlank = late.reduce((n, s) => n + blanks(s), 0);
+  const lateLine = late.length ? `<p class="xout">หมดเวลาแล้ว ระบบส่งข้อสอบให้${single ? '' : ` ในวิชา${late.map(s => esc(SHORT[s.id - 1])).join(' ')}`}${lateBlank ? ` ข้อที่ไม่ได้ตอบ ${lateBlank} ข้อ นับเป็นผิด` : ''}</p>` : '';
   const scores = done.map(sec => ({sec, info: AREAS[sec.id], areas: areaScore(sec, AREAS[sec.id].map, AREAS[sec.id].names.length).filter(a => a.n)}));
   const axes = single
     ? scores[0].areas.map(a => ({name: scores[0].info.short[a.k], pct: a.n >= MIN_RESULT_AREA ? Math.round(a.ok * 100 / a.n) : null,
@@ -1116,7 +1223,7 @@ function showResult() {
       ${barHtml(Math.round(a.ok * 100 / a.n))}</li>`).join('')}</ul></details>`).join('');
   app.innerHTML = pageWrap(`<div class="rhead">
       <img class="face" src="img/${passed ? 'bunny-happy' : 'bunny'}.svg" alt="" width="110" height="110">
-      <div><p class="rsub">${esc(single ? SUBJECTS[done[0].id - 1] : 'สอบครบ 8 วิชา')}</p>
+      <div><p class="rsub">${esc(examName(single ? done[0].id : 0, t.subjects))}</p>
       <h1>${single ? `ได้ ${t.ok} จาก ${t.n} ข้อ (${pct}%)` : `รวมได้ ${t.ok} จาก ${t.n} ข้อ (${pct}%)`}</h1>
       <p class="rpass">${single ? badge(t.ok, t.n) : `ผ่าน ${t.passed} จาก ${t.subjects} วิชา`}</p><p class="rtime">ใช้เวลา ${fmtDur(t.sec)}</p></div></div>
     ${lateLine}
@@ -1153,7 +1260,7 @@ function fillGuides(wrongOf) {
     const sid = Number(el.dataset.sid);
     const draw = () => {
       const {topics, books} = reading(cache.get(sid), AREAS[sid].map, Number(el.dataset.k), wrongOf(sid));
-      el.innerHTML = `${topics.length ? `<h4>อ่านเรื่อง</h4><ul>${topics.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+      el.innerHTML = `${topics.length ? `<h4>หัวข้อที่ควรอ่าน</h4><ul>${topics.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
         <h4>หนังสือและแนวทาง</h4>${books.length ? `<ul class="books">${books.map(b => `<li>${esc(b)}</li>`).join('')}</ul>`
           : '<p class="sm">หมวดนี้ยังไม่มีเอกสารอ้างอิงในข้อสอบ</p>'}`;
     };
@@ -1164,7 +1271,7 @@ function fillGuides(wrongOf) {
 }
 function behaveHtml(b, from) {
   const list = verdicts(b);
-  if (!list) return `<section class="behave"><h2>จังหวะการทำข้อสอบ</h2><p class="empty">ต้องสอบจำลองอย่างน้อย 1 วิชาก่อน</p></section>`;
+  if (!list) return `<section class="behave"><h2>จังหวะการทำข้อสอบ</h2><p class="empty">ยังบอกจังหวะไม่ได้ ต้องสอบจำลองให้ครบอย่างน้อย 20 ข้อก่อน</p></section>`;
   const chg = changeOutcome(b);
   return `<section class="behave"><h2>จังหวะการทำข้อสอบ</h2>
     <p class="sm">${esc(from)} ใช้เวลาข้อละประมาณ ${b.med} วินาที</p>
@@ -1216,10 +1323,16 @@ const noExamHtml = (ro, id) => `<div class="mcard notenough"><img class="face" s
   <p>${ro ? 'ยังไม่มีผลสอบจำลอง' : `ยังไม่ได้สอบจำลอง${id ? 'วิชานี้' : ''} สอบเสร็จแล้วผลจะขึ้นที่นี่`}</p>${ro ? '' : '<a class="btn main" href="#exam">ไปสนามสอบ</a>'}</div>`;
 const PASS_KEY = '<p class="rkey">เส้นประคือเกณฑ์ผ่าน 60%</p>';
 const notEnoughHtml = ro => `<div class="mcard notenough"><img class="face" src="img/bunny.svg" alt="">
-  <p>ยังมีข้อมูลไม่พอ ทำข้อสอบอย่างน้อยวิชาละ 10 ข้อ แล้วกราฟจะขึ้น</p>${ro ? '' : '<a class="btn main" href="#">ฝึกทำ</a>'}</div>`;
+  <p>ยังมีข้อมูลไม่พอ ทำให้ครบ 10 ข้ออย่างน้อย 1 วิชา แล้วคะแนนจะเริ่มขึ้น</p>${ro ? '' : '<a class="btn main" href="#">ฝึกทำ</a>'}</div>`;
 
-const overviewHead = (ro, title) => `<h1>${esc(title)}</h1>${!ro && statsErr
-  ? '<p class="pmsg" role="status">สถิติบันทึกไว้ในเครื่องนี้ก่อน ยังส่งขึ้นบัญชีไม่ได้</p>' : ''}${modeHtml()}`;
+// บอกตามจริงว่าสถิติเก็บอยู่ที่ไหน
+function saveNote() {
+  if (badDisk.size) return `<p class="pmsg" role="alert">${statsErr
+    ? 'ยังบันทึกไม่ได้ทั้งในเครื่องนี้และในบัญชี ถ้าปิดหน้านี้ คำตอบล่าสุดจะหาย ตรวจสอบอินเทอร์เน็ตและพื้นที่ว่างของเครื่อง'
+    : 'เครื่องนี้เก็บข้อมูลไม่ได้ พื้นที่อาจเต็มหรือเบราว์เซอร์ปิดไว้ สถิติยังส่งขึ้นบัญชีได้ แต่ถ้าปิดหน้าระหว่างสอบจำลอง คำตอบในสนามสอบจะหาย'}</p>`;
+  return statsErr ? '<p class="pmsg" role="status">สถิติบันทึกไว้ในเครื่องนี้ก่อน ยังส่งขึ้นบัญชีไม่ได้</p>' : '';
+}
+const overviewHead = (ro, title) => `<h1>${esc(title)}</h1>${ro ? '' : saveNote()}${modeHtml()}`;
 const behaveCard = S => { const {b, times} = recentBehaviour(S); return behaveHtml(b, `รวมสอบจำลอง ${times} ครั้งล่าสุด`); };
 // ภาพรวมเฉพาะสอบจำลอง
 function examOverviewHtml(S, base, ro, title) {
@@ -1346,10 +1459,11 @@ function subjectHtml(S, id, base, ro, title) {
         return `<li><details class="wrow"><summary><b>ข้อ ${w.n + 1}</b><span>${esc(q.t || 'ไม่ระบุหัวข้อ')}</span>
           <small>ผิด ${w.wrongs} จาก ${w.tries} ครั้ง${w.ok ? ' ล่าสุดทำถูกแล้ว' : ''}</small></summary>
           <div class="wbody"><p class="stem">${esc(q.s)}</p>
-            ${w.lastWrong >= 0 ? `<p>ครั้งล่าสุดคุณตอบ ${LETTERS[w.lastWrong]}. ${esc(q.o[w.lastWrong])}</p>
-              <p>ผิดเพราะ ${esc(wrongReason(q, w.lastWrong))}</p>` : '<p>ครั้งล่าสุดที่ผิดยังไม่ได้ตอบ</p>'}
-            <p>ที่ถูกคือ ${LETTERS[q.a]}. ${esc(q.o[q.a])} เพราะ ${esc(q.r)}</p>
-            <details class="full"><summary>เฉลยเต็ม</summary>${whyHtml(q, refs, null)}</details></div></details></li>`;
+            ${w.lastWrong >= 0 ? `<p>ครั้งล่าสุดที่ผิด คุณตอบ <b>${esc(q.o[w.lastWrong])}</b></p>
+              <p>ผิดเพราะ ${esc(wrongReason(q, w.lastWrong))}</p>` : '<p>ครั้งล่าสุดที่ผิด คุณไม่ได้ตอบข้อนี้</p>'}
+            <p>ที่ถูกคือ <b>${esc(q.o[q.a])}</b> เพราะ ${esc(q.r)}</p>
+            <details class="full"><summary>เฉลยเต็ม</summary>
+              <ol class="ropts">${q.o.map((o, i) => `<li class="${i === q.a ? 'ok' : ''}"><span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(o)}</span></li>`).join('')}</ol>${whyHtml(q, refs, null)}</details></div></details></li>`;
       }).join('')}</ul>
       ${wrong.length > statsMore ? '<button type="button" class="btn" data-act="more">ดูเพิ่ม</button>' : ''}`
         : '<p class="empty">ยังไม่มีข้อที่ผิด</p>'}</section>`, 'stats');
@@ -1449,15 +1563,16 @@ function drillAgain() {
 // ---------- นักศึกษา (ดูสถิติของนักศึกษาที่อนุมัติ อ่านอย่างเดียว) ----------
 async function loadStudent(email) {
   const g = gen;
-  studentBusy = true;
+  studentBusy = email;
   let r = null, err = false;
   try { r = await loadStats(email); } catch { err = true; }
-  studentBusy = false;
-  if (g !== gen || email !== studentEmail) return;
+  if (g !== gen || studentBusy !== email) return; // เปิดของคนอื่นไปแล้ว
+  studentBusy = '';
+  if (email !== studentEmail) return;
   studentSt = r ? clean(r) : emptyStats();
   studentErr = err;
   if (err) studentSt = undefined;
-  route();
+  if (location.hash.startsWith('#student')) route();
 }
 function showStudent(id) {
   if (level !== 'owner') return navTo('');
@@ -1466,7 +1581,7 @@ function showStudent(id) {
     if (studentErr) { app.innerHTML = `<div class="msg" role="alert"><div class="mcard">${OOPS}<p>โหลดสถิติไม่สำเร็จ ลองอีกครั้ง</p>
       <button type="button" class="btn main" data-act="viewstats" data-e="${esc(studentEmail)}">ลองอีกครั้ง</button></div></div>`; return; }
     app.innerHTML = loadingHtml('กำลังโหลดสถิติ');
-    if (!studentBusy) loadStudent(studentEmail);
+    if (studentBusy !== studentEmail) loadStudent(studentEmail);
     return;
   }
   const head = `<p class="crumb"><a href="#people">นักศึกษา</a></p>`;
@@ -1511,9 +1626,11 @@ function route() {
   renderHeader();
   subject = null; data = null;
   if (!inApp()) { stopTick(); renderTabs(h); return renderGate(); }
+  if (store.x && finished(store.x)) return finishSession(); // ปิดหน้าไประหว่างบันทึกผล
   if (store.x && timeUp(store.x, Date.now())) settle(); // หมดเวลาแล้ว ส่งให้เองแล้วจึงวาดหน้าใหม่
   renderTabs(h);
   syncTick();
+  if (blocked()) { openAt = null; return showBlocked(); }
   let m;
   if ((m = h.match(/^#s([1-8])$/))) return openSubject(Number(m[1]));
   if (h === '#people' && level === 'owner') return showPeople();
@@ -1546,7 +1663,7 @@ const actions = {
   },
   mix: () => mix(),
   unmix: () => unmix(),
-  pick() { confirming = ''; setNo = Math.floor(progress(subject).i / SET); dlg.showModal(); drawPicker(); dlg.scrollTop = 0; },
+  pick() { confirming = ''; setNo = Math.floor(progress(subject).i / SET); openDlg('เลือกข้อ', ''); drawPicker(); dlg.scrollTop = 0; },
   close: () => dlg.close(),
   leave: () => navTo('#'),
   set(v) { setNo = v; drawPicker(); refocus(`[data-act=set][data-v="${v}"]`); },
@@ -1555,14 +1672,14 @@ const actions = {
   wipe: v => newRound(v === 1),
 
   signin: (_, btn) => signInNow(btn),
-  signout: () => signOutNow(),
+  signout: (_, btn) => signOutNow(btn),
   ask: (_, btn) => askNow(btn),
   recheck: () => checkAccess(),
 
   approve: (_, btn) => mutate(btn, () => approve([btn.dataset.e]), null, 'อนุมัติไม่สำเร็จ ลองอีกครั้ง'),
   decline: (_, btn) => mutate(btn, () => decline(btn.dataset.e), null, 'ไม่อนุมัติไม่สำเร็จ ลองอีกครั้ง'),
   revoke(_, btn) { revokeEmail = btn.dataset.e; renderPeople(); refocus('[data-act=revoke-yes]'); },
-  'revoke-yes': (_, btn) => mutate(btn, () => revoke(btn.dataset.e), null, 'ยกเลิกสิทธิ์ไม่สำเร็จ ลองอีกครั้ง'),
+  'revoke-yes': (_, btn) => mutate(btn, () => revoke(btn.dataset.e), null, revokeFail(btn.dataset.e)),
   'revoke-no'() { revokeEmail = ''; renderPeople(); refocus('[data-act=revoke]'); },
 
   // สนามสอบจำลอง
@@ -1578,7 +1695,7 @@ const actions = {
   xquit: () => quitExam(),
   xback() { xConfirm = ''; redrawOver(); },
   xnext: () => beginSection(),
-  xquitearly: () => finishSession(),
+  xquitearly() { if (freshX()) finishSession(); },
   rfilter(v) {
     resFilter = FILTERS[v][0];
     $('rgroups').innerHTML = groupsHtml(store.r);
@@ -1608,12 +1725,11 @@ const actions = {
 // ออกจากห้องสอบกลางคัน ถามก่อน เพราะเวลายังเดินต่อ
 function askLeave() {
   const x = store.x;
-  dlg.innerHTML = `<div class="leave"><img class="face" src="img/bunny-oops.svg" alt="">
+  openDlg('ออกจากห้องสอบ', `<div class="leave"><img class="face" src="img/bunny-oops.svg" alt="">
     <h2>ออกจากห้องสอบไหม</h2>
     <p>${x.end ? 'คำตอบที่ทำไว้ยังอยู่ แต่นาฬิกาจะเดินต่อจนหมดเวลา' : 'ผลวิชาที่ส่งแล้วยังอยู่ กลับมาสอบวิชาต่อไปได้จากหน้าแรก'}</p>
     <button type="button" class="btn main" data-act="close">สอบต่อ</button>
-    <button type="button" class="btn" data-act="leave">ไปหน้าแรก</button></div>`;
-  dlg.showModal();
+    <button type="button" class="btn" data-act="leave">ไปหน้าแรก</button></div>`);
 }
 document.addEventListener('click', e => {
   if (e.target === dlg) return dlg.close();
@@ -1634,13 +1750,14 @@ document.addEventListener('keydown', e => {
   if (dlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, textarea')) return;
   const h = location.hash;
   if (store.x && h === '#exam') {
-    if (!store.x.end) return;
+    if (!store.x.end || !app.querySelector('.xroom')) return; // ข้อยังไม่ขึ้นจอ
     if (/^[1-4]$/.test(e.key)) xAnswer(Number(e.key) - 1);
     else if (e.key === 'ArrowRight') xGo(store.x.i + 1);
     else if (e.key === 'ArrowLeft') xGo(store.x.i - 1);
     return;
   }
   if (drill && h === '#drill') {
+    if (!app.querySelector('.room')) return;
     if (/^[1-4]$/.test(e.key)) drillAnswer(optOrder(drill.seed, drill.list[drill.pos])[Number(e.key) - 1]);
     else if (e.key === 'ArrowRight') drillGo(drill.pos + 1);
     else if (e.key === 'ArrowLeft') drillGo(drill.pos - 1);
@@ -1659,7 +1776,8 @@ document.addEventListener('keydown', e => {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   markTime();
-  if (store.x && document.hidden) save();
+  if (document.hidden) { if (runningNow() && store.x.end) { stamp(store.x); save(); } }
+  else syncTabs();
   if (document.visibilityState === 'hidden') {
     hiddenAt = Date.now();
     if (statsDirty) uploadNow();
@@ -1668,7 +1786,29 @@ document.addEventListener('visibilitychange', () => {
     syncStats(statsOwner, gen);
   }
 });
-addEventListener('pagehide', () => { if (store.x) { markTime(); save(); } });
+addEventListener('pagehide', () => { if (runningNow() && store.x.end) { markTime(); stamp(store.x); save(); } });
+// แท็บอื่นของบัญชีเดียวกันเขียนข้อมูล รับมาแล้ววาดเฉพาะหน้าที่เปลี่ยน
+function syncTabs() {
+  if (!inApp() || !progressOwner) return;
+  const old = store.x, marks = x => canon(x ? [x.secs[x.k]?.a, x.secs[x.k]?.f] : 0), before = marks(old), was = canon(store.s);
+  const disk = pullStore();
+  if (!disk) return;
+  if (xPlace(store.x) !== xPlace(old)) return xMoved(old);
+  if (marks(store.x) !== before && app.querySelector('.xroom')) {
+    renderRunning();
+    if (dlg.querySelector('.xover') && dlg.open) dlg.innerHTML = xOverHtml(true);
+  }
+  if (subject && disk.s[subject]?.no > progress(subject).no) newerRound(mergeRound(subject, store.s[subject], disk.s[subject]));
+  if (canon(store.s) !== was) redrawHome();
+}
+addEventListener('storage', e => {
+  if (progressOwner && e.key === storeKey(progressOwner)) syncTabs();
+  else if (statsOwner && e.key === statsKey(statsOwner)) {
+    const before = canon(st);
+    pullLocal();
+    if (canon(st) !== before) redrawStats();
+  }
+});
 // รายการผลสอบ: เปิดกลุ่มไหนก็โหลดเฉลยของวิชานั้นตอนนั้น
 document.addEventListener('toggle', e => {
   if (e.target.classList?.contains('rgroup') && e.target.open) fillGroup(e.target);

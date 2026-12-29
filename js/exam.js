@@ -187,10 +187,21 @@ export function sumBehaviour(list) {
   return out;
 }
 
-// บันทึกผลสอบสำหรับเก็บในสถิติ st.x
-export function examRecord(sess, areas, now) {
+// ลำดับการแก้ไขของสนามสอบ เพิ่มขึ้นเสมอ ใช้เลือกชุดล่าสุดเมื่อเปิดหลายแท็บ
+export const stamp = (sess, now = Date.now()) => { sess.u = Math.max(now, (sess.u || 0) + 1); return sess; };
+
+// สองแท็บเก็บสนามสอบไว้คนละชุด เลือกชุดล่าสุด gone คือ start ของการสอบที่จบหรือเลิกแล้ว จะไม่กลับมาอีก
+export function pickSession(mine, theirs, gone = []) {
+  const live = x => (x && !gone.includes(x.start) ? x : null), a = live(mine), b = live(theirs);
+  if (!a || !b) return a || b;
+  if (a.start !== b.start) return b.start > a.start ? b : a;
+  return (b.u || 0) > (a.u || 0) ? b : a;
+}
+
+// บันทึกผลสอบสำหรับเก็บในสถิติ st.x เวลาเริ่มสอบเป็นรหัสของการสอบ การสอบเดียวกันจึงไม่ถูกนับซ้ำ
+export function examRecord(sess, areas) {
   const done = sess.secs.filter(s => s.done), t = totals(sess), bs = done.map(s => s.b).filter(Boolean);
-  return {t: now, id: sess.all ? 0 : done[0].id, n: t.n, ok: t.ok, sec: t.sec, src: sess.src === 'miss' ? 'miss' : 'rnd',
+  return {t: sess.start, id: sess.all ? 0 : done[0].id, n: t.n, ok: t.ok, sec: t.sec, src: sess.src === 'miss' ? 'miss' : 'rnd',
     by: Object.fromEntries(done.map(s => [s.id, [s.ok, s.qs.length,
       areaScore(s, areas[s.id].map, areas[s.id].names.length).map(a => [a.ok, a.n])]])),
     ...(bs.length ? {b: sumBehaviour(bs)} : {})};

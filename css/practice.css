@@ -12,5 +12,7 @@
 .fin p{margin:4px 0 12px}
 .toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top));z-index:10;width:max-content;max-width:calc(100% - 32px);padding:12px 22px;border-radius:24px;background:var(--text);color:var(--paper);font:600 16px/1.4 var(--display);text-align:center;transform:translateX(-50%);pointer-events:none}
 .toast:empty{display:none}
+/* จอเล็ก: อยู่เหนือปุ่มเปลี่ยนข้อด้านล่าง ไม่บังปุ่มหน้าแรก */
+@media(max-width:959.98px){.toast{top:auto;bottom:calc(92px + env(safe-area-inset-bottom))}}
 .dots button{white-space:nowrap}
 @media(max-width:360px){.dots button{font-size:11px}}

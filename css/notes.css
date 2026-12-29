@@ -29,7 +29,8 @@
 }
 
 /* มุมส้มบนช่องข้อที่มีโน้ต */
-.dots [data-note]::after{content:"";position:absolute;z-index:2;top:calc(50% - 19px);right:calc(50% - 19px);width:0;height:0;border-style:solid;border-width:0 10px 10px 0;border-color:transparent var(--carrot) transparent transparent;pointer-events:none}
+.dots [data-note]::after{content:"";position:absolute;z-index:2;top:calc(50% - 19px);right:max(0px,calc(50% - 19px));width:0;height:0;border-style:solid;border-width:0 10px 10px 0;border-color:transparent var(--carrot) transparent transparent;pointer-events:none}
+@media(max-width:400px){.dots [data-note]::after{top:calc(50% - 16px)}}
 
 /* หน้าโน้ตของฉัน */
 .notes h1{margin-bottom:4px}

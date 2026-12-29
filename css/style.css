@@ -252,7 +252,7 @@ dialog::backdrop{background:rgb(9 25 33/.55)}
 
 /* แบนเนอร์สอบที่กำลังทำ อยู่ตำแหน่งเดียวกับปุ่มทำต่อ */
 .xbanner{grid-column:1/-1;grid-row:3;display:grid;gap:12px;margin:20px var(--pad) 0;padding:16px 18px;border:2px solid var(--carrot);border-radius:24px;background:var(--paper)}
-.xbanner p{margin:0;font:600 19px/1.4 var(--display)}
+.xbanner p{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0;font:600 19px/1.4 var(--display)}
 .xbanner .clock{font-variant-numeric:tabular-nums;color:var(--ink)}
 .xbanner .btn{min-height:52px}
 

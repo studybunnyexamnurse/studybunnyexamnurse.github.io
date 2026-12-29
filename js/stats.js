@@ -2,7 +2,7 @@
 // โครงข้อมูล st = {v: 1, q: {s1: {"12": [ทำ, ผิด, ตอบผิดครั้งล่าสุด, ถูกครั้งล่าสุด]}}, x: [ผลสอบ]}
 // และ r: {s1: [{t, no, done, right}]} รอบที่จบแล้วของโหมดฝึก กับ p: {s1: ความคืบหน้ารอบปัจจุบัน} ดู progress.js
 // คีย์ "12" คือลำดับข้อจาก 0 (ข้อ 13 ในหน้าจอ) ตอบผิดครั้งล่าสุด -1 คือไม่ได้ตอบหรือไม่เคยผิด
-import {cleanProgressMap, cleanRounds, mergeProgress, mergeRounds} from './progress.js';
+import {cleanProgressMap, cleanRounds, lostRound, mergeProgress, mergeRounds} from './progress.js';
 
 export const MIN_SUBJECT = 10; // ต้องตอบอย่างน้อยกี่ข้อจึงคิดคะแนนวิชา
 export const MIN_AREA = 5;     // ต้องตอบอย่างน้อยกี่ข้อจึงคิดคะแนนหมวด
@@ -70,7 +70,8 @@ export function mergeStats(a, b) {
   for (const r of [...A.x, ...B.x]) if (!seen.has(r.t)) seen.set(r.t, r);
   out.x = [...seen.values()].sort((p, q) => q.t - p.t).slice(0, X_MAX);
   for (let id = 1; id <= 8; id++) {
-    const sk = 's' + id, rounds = mergeRounds(A.r[sk], B.r[sk]), p = mergeProgress(A.p[sk], B.p[sk]);
+    const sk = 's' + id, lost = lostRound(A.p[sk], B.p[sk]);
+    const rounds = mergeRounds(A.r[sk], [...(B.r[sk] || []), ...(lost ? [lost] : [])]), p = mergeProgress(A.p[sk], B.p[sk]);
     if (rounds.length) out.r[sk] = rounds;
     if (p) out.p[sk] = p;
   }
