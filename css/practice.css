@@ -1,0 +1,16 @@
+/* โหมดฝึก: ปุ่มสลับข้อ รอบ และข้อความสั้น */
+.mix{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.mix .btn{min-height:44px;padding:4px 16px;border-color:var(--line);font-size:16px}
+@media(hover:hover){.mix .btn:hover{border-color:var(--ink)}}
+.mix svg{width:22px;height:22px}
+.pick .mix{margin:0 0 12px}
+.pick .mix .btn{flex:1 1 auto;padding-inline:12px;white-space:nowrap}
+.tried{margin:10px 0 0;font-size:15px;color:var(--soft)}
+.reset .btn{flex:1 1 auto}
+.fin{max-width:46em;margin:24px 0;padding:18px;border-radius:20px;background:var(--sky)}
+.fin h2{margin:0;font:700 20px/1.4 var(--display)}
+.fin p{margin:4px 0 12px}
+.toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top));z-index:10;width:max-content;max-width:calc(100% - 32px);padding:12px 22px;border-radius:24px;background:var(--text);color:var(--paper);font:600 16px/1.4 var(--display);text-align:center;transform:translateX(-50%);pointer-events:none}
+.toast:empty{display:none}
+.dots button{white-space:nowrap}
+@media(max-width:360px){.dots button{font-size:11px}}
