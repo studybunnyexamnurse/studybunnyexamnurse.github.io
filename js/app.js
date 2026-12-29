@@ -7,6 +7,8 @@ import {
   MIN_AREA, MIN_SUBJECT, PASS_PCT, addExam, areaDrill, areaSummary, clean, emptyStats, mergeStats, radarHtml, recordItem,
   summary, wrongDrill, wrongItems,
 } from './stats.js';
+import {newSeed, optOrder, order} from './shuffle.js';
+import {cleanProgressMap, fresh, mergeProgress, nextRound, tally} from './progress.js';
 import {
   MINUTES, answer as setAnswer, areaScore, finished, newSession, passOk, remaining, startSection, submitSection, timeUp, toggleFlag,
   totals,
@@ -36,7 +38,7 @@ let gateMsg = '';        // ข้อความผิดพลาดบนก�
 const inApp = () => level === 'owner' || level === 'approved';
 
 // ---------- ความคืบหน้า (เก็บในเบราว์เซอร์ แยกตามอีเมล) ----------
-// s[วิชา] = { i: ข้อปัจจุบัน, a: {ข้อ: คำตอบ}, k: {ข้อ: 1 ถ้าถูก} }
+// s[วิชา] = ความคืบหน้ารอบปัจจุบัน รูปแบบอยู่ใน progress.js
 let store = {fs: 18, s: {}, x: null, r: null}; // x = สนามสอบที่กำลังทำ r = ผลสอบล่าสุด
 let progressOwner = '';  // อีเมลที่ความคืบหน้าถูกโหลดอยู่ ว่างถ้ายังไม่ได้เข้าระบบ
 const save = () => {
@@ -49,7 +51,7 @@ function loadProgress(email) {
   store = {fs: 18, s: {}};
   try {
     const v = JSON.parse(localStorage.getItem(KEY + ':' + email));
-    if (v && typeof v === 'object') store = {fs: v.fs || 18, last: v.last, s: v.s || {}, x: v.x || null, r: v.r || null};
+    if (v && typeof v === 'object') store = {fs: v.fs || 18, last: v.last, s: cleanProgressMap(v.s), x: v.x || null, r: v.r || null};
   } catch {}
   applyFs();
 }
@@ -57,11 +59,21 @@ function forgetProgress() {
   progressOwner = '';
   store = {fs: store.fs, s: {}, x: null, r: null};
 }
-const progress = id => store.s[id] ||= {i: 0, a: {}, k: {}};
-const count = id => {
-  const p = store.s[id];
-  return p ? {done: Object.keys(p.a).length, right: Object.keys(p.k || {}).length} : {done: 0, right: 0};
-};
+const progress = id => store.s[id] ||= fresh();
+const count = id => tally(store.s[id]);
+// ลำดับข้อของ seed หนึ่ง จำไว้ไม่ต้องสุ่มใหม่ทุกครั้งที่วาดหน้า ord[ตำแหน่ง] = เลขข้อ
+const orders = new Map();
+function orderOf(seed = 0) {
+  if (!orders.has(seed)) {
+    if (orders.size > 30) orders.clear();
+    orders.set(seed, order(seed));
+  }
+  return orders.get(seed);
+}
+// ลำดับตัวเลือกที่แสดงของข้อ n ในโหมดฝึก
+const optsOf = (p, n) => optOrder(p.sh, n, p.z[n] || 0);
+// ตำแหน่งแรกที่ยังไม่ได้ทำ ถ้าทำครบแล้วใช้ตำแหน่งแรก
+const firstTodo = p => Math.max(0, orderOf(p.sh).findIndex(n => p.a[n] === undefined));
 const isRight = (p, n) => !!p.k?.[n];
 const find = (test, from = 0) => {
   for (let j = 0; j < TOTAL; j++) { const n = (from + j) % TOTAL; if (test(n)) return n; }
@@ -76,8 +88,8 @@ function setSize(px) {
 }
 
 // ---------- หน้าแรก ----------
-// จำนวนข้อที่ทำแล้วในชุดที่ s (ชุดละ 100 ข้อ) ของความคืบหน้า p
-const setDone = (p, s) => Object.keys(p.a).filter(k => Math.floor(k / SET) === s).length;
+// จำนวนข้อที่ทำแล้วในชุดที่ s (ชุดละ 100 ตำแหน่ง) ของความคืบหน้า p
+const setDone = (p, s) => orderOf(p.sh).slice(s * SET, s * SET + SET).filter(n => p.a[n] !== undefined).length;
 // แถบ 5 ท่อนต่อวิชา ท่อนละ 100 ข้อ ยาวตามจำนวนข้อที่ทำในท่อนนั้น
 const segs = id => {
   const p = store.s[id] || {a: {}};
@@ -95,20 +107,21 @@ function showHome() {
     <img class="bunny" src="img/bunny.svg" width="220" height="290" alt="">
     ${store.x ? examBanner() : last ? `<a class="btn main resume" href="#s${last}">ทำต่อ ${esc(SUBJECTS[last - 1])} ข้อ ${progress(last).i + 1}</a>` : ''}
     <ul class="sheet">${SUBJECTS.map((name, j) => {
-      const id = j + 1, {done, right} = count(id);
+      const id = j + 1, {done, right} = count(id), no = store.s[id]?.no || 1;
       return `<li class="c${id}"><a href="#s${id}">
         <span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${id}"/></svg></span>
         <span class="info"><strong>${esc(name)}</strong>
-        <span class="state">${done ? `ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : 'ยังไม่ได้เริ่ม'}</span>
+        <span class="state">${done ? `รอบที่ ${no} ทำแล้ว ${done} ข้อ ถูก ${right} ข้อ` : no > 1 ? `รอบที่ ${no} ยังไม่ได้เริ่ม` : 'ยังไม่ได้เริ่ม'}</span>
         ${segs(id)}</span></a></li>`;
     }).join('')}</ul>
-    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าของโหมดฝึกอยู่ในเครื่องนี้ ส่วนสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็เห็น${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''}</p>
+    <p class="about">ข้อสอบชุดนี้เขียนขึ้นใหม่ตามขอบเขตเนื้อหาของสภาการพยาบาล ไม่ใช่ข้อสอบจริง ความคืบหน้าและสถิติเก็บในบัญชีของคุณ เปิดเครื่องอื่นก็ทำต่อได้${level === 'approved' ? ' อาจารย์เห็นอีเมล เวลาที่เข้าใช้ล่าสุด จำนวนครั้งที่เข้าใช้ และสถิติคะแนนของคุณ นักศึกษาคนอื่นไม่เห็น' : ''}</p>
   </div>`;
 }
 
 // ---------- ทำข้อสอบ ----------
 const cache = new Map();
-let subject = null, data = null, showWhy = false, setNo = 0, confirming = false;
+let subject = null, data = null, showWhy = false, setNo = 0;
+let confirming = ''; // ที่ที่กำลังถามยืนยันเริ่มรอบใหม่: pick (แผ่นเลือกข้อ) หรือ fin (การ์ดทำครบ)
 
 const OOPS = '<img class="face" src="img/bunny-oops.svg" alt="">';
 const missingHtml = () => `<div class="msg" role="alert"><div class="mcard">${OOPS}${level === 'owner'
@@ -142,71 +155,105 @@ async function openSubject(id) {
     }
   }
   if (stale()) return; // ผู้ใช้เปลี่ยนหน้าไประหว่างโหลด
-  subject = id; data = cache.get(id); store.last = id; save();
+  pullProgress(); // วิชานี้ยังไม่เปิด รับความคืบหน้าล่าสุดจากบัญชีได้
+  subject = id; data = cache.get(id); store.last = id; confirming = ''; save();
   showWhy = false;
   setNo = Math.floor(progress(id).i / SET);
   render();
   scrollTo(0, 0);
 }
 
-function wrongItem(text, opts) {
+// ลำดับตัวเลือก oo[ช่องที่แสดง] = ลำดับเดิม ค่าเริ่มต้นคือไม่สลับ
+const NATURAL = [0, 1, 2, 3];
+const letterOf = (oo, i) => LETTERS[oo.indexOf(i)];
+
+// เหตุผลของตัวเลือกที่ผิด ในข้อมูลขึ้นต้นด้วยตัวอักษรเดิม แสดงเป็นตัวอักษรที่เห็นบนจอ
+function wrongItem(text, opts, oo = NATURAL) {
   const m = text.match(/^([กขคง])\s*(?:ผิด)?\s*(?:เพราะ)?\s*([\s\S]*)$/);
   if (!m) return `<li><span class="txt">${esc(text)}</span></li>`;
-  return `<li><span class="wb">${m[1]}</span><span class="txt"><b>${esc(opts[LETTERS.indexOf(m[1])])}</b><span>ผิดเพราะ${/^[ก-๙]/.test(m[2]) ? '' : ' '}${esc(m[2])}</span></span></li>`;
+  const i = LETTERS.indexOf(m[1]);
+  return `<li><span class="wb">${letterOf(oo, i)}</span><span class="txt"><b>${esc(opts[i])}</b><span>ผิดเพราะ${/^[ก-๙]/.test(m[2]) ? '' : ' '}${esc(m[2])}</span></span></li>`;
 }
 
-function whyHtml(q, refs = data.refs, id = 'why') {
+function whyHtml(q, refs = data.refs, id = 'why', oo = NATURAL) {
   const found = (q.ref.match(/\d+/g) || []).filter(k => refs[k]);
+  const at = w => { const i = LETTERS.indexOf(w[0]); return i < 0 ? 9 : oo.indexOf(i); };
+  const wrongs = [...q.w].sort((a, b) => at(a) - at(b));
   return `<section class="why"${id ? ` id="${id}" tabindex="-1"` : ''}>
     <h2>${esc(q.t || 'เฉลย')}</h2>
-    <div class="box right"><h3>ข้อ ${LETTERS[q.a]} ถูกเพราะ</h3><p>${esc(q.r)}</p></div>
+    <div class="box right"><h3>ข้อ ${letterOf(oo, q.a)} ถูกเพราะ</h3><p>${esc(q.r)}</p></div>
     ${q.h ? `<div class="box"><h3>หลักปฏิบัติ</h3><p>${esc(q.h)}</p></div>` : ''}
-    <ul class="wrongs">${q.w.map(w => wrongItem(w, q.o)).join('')}</ul>
+    <ul class="wrongs">${wrongs.map(w => wrongItem(w, q.o, oo)).join('')}</ul>
     ${found.length ? `<details><summary>เอกสารอ้างอิง ${found.length} รายการ</summary>
       <ol>${found.map(k => `<li>[${k}] ${esc(refs[k])}</li>`).join('')}</ol></details>` : ''}
   </section>`;
 }
 
 // แผงผลหลังตอบ: กระต่ายหน้ายิ้มเมื่อถูก หน้าตกใจเมื่อผิด
-function feedbackHtml(q, ans, just) {
+function feedbackHtml(q, ans, just, oo = NATURAL) {
   return ans === q.a
     ? `<div class="fb right" role="status"><img class="face${just ? ' hop' : ''}" src="img/bunny-happy.svg" alt="">
         <p><strong>ถูกต้อง เก่งมาก</strong></p></div>`
     : `<div class="fb wrong" role="status"><img class="face" src="img/bunny-oops.svg" alt="">
-        <p><strong>ยังไม่ใช่ คำตอบที่ถูกคือ ${LETTERS[q.a]}</strong><small>อ่านเฉลยแล้วลองใหม่ได้</small></p></div>`;
+        <p><strong>ยังไม่ใช่ คำตอบที่ถูกคือ ${letterOf(oo, q.a)}</strong><small>อ่านเฉลยแล้วลองใหม่ได้</small></p></div>`;
+}
+// ข้อที่เคยทำมากกว่าหนึ่งครั้ง บอกว่าทำและผิดมากี่ครั้ง นับรวมทุกโหมด
+function triedHtml(id, n) {
+  const e = st.q['s' + id]?.[n];
+  return e && e[0] > 1 ? `<p class="tried">ข้อนี้ทำมาแล้ว ${e[0]} ครั้ง ${e[1] ? `ผิด ${e[1]} ครั้ง` : 'ไม่เคยผิด'}</p>` : '';
+}
+
+// ปุ่มสลับข้อ อยู่ใต้ชื่อวิชาและในแผ่นเลือกข้อ
+const mixHtml = p => `<div class="mix"><button type="button" class="btn" data-act="mix"><svg aria-hidden="true"><use href="img/icons.svg#shuffle"/></svg>สุ่มข้อ</button>${
+  p.sh ? '<button type="button" class="btn" data-act="unmix">เรียงตามปกติ</button>' : ''}</div>`;
+
+// เริ่มรอบใหม่ พร้อมคำถามยืนยัน where คือ pick หรือ fin
+function roundHtml(where) {
+  const p = progress(subject), {done} = tally(p);
+  return confirming === where
+    ? `<p>จบรอบที่ ${p.no} ที่ทำไป ${done} ข้อ แล้วเริ่มนับใหม่ ผลรอบนี้ยังเก็บไว้ในสถิติ</p>
+      <button type="button" class="btn main" data-act="wipe" data-v="1">เริ่มใหม่แบบสุ่มข้อ</button>
+      <button type="button" class="btn" data-act="wipe" data-v="0">เริ่มใหม่แบบเรียงข้อ</button>
+      <button type="button" class="btn" data-act="keep">ทำรอบนี้ต่อ</button>`
+    : `<button type="button" class="btn ${where === 'fin' ? 'main' : ''}" data-act="wipeask" data-w="${where}" ${done ? '' : 'disabled'}>เริ่มรอบใหม่</button>`;
 }
 
 function render(just = false) {
-  const p = progress(subject), n = p.i, q = data.items[n], ans = p.a[n], done = ans !== undefined, c = count(subject);
-  const sn = Math.floor(n / SET);
+  const p = progress(subject), pos = p.i, n = orderOf(p.sh)[pos], oo = optsOf(p, n);
+  const q = data.items[n], ans = p.a[n], done = ans !== undefined, c = count(subject);
+  const sn = Math.floor(pos / SET);
   app.innerHTML = `<div class="room"><div class="work c${subject}">
-    <div class="where"><span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${subject}"/></svg></span><span>${esc(SUBJECTS[subject - 1])}</span></span><span>ถูก ${c.right} จาก ${c.done} ข้อที่ทำ</span></div>
+    <div class="where"><span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${subject}"/></svg></span><span>${esc(SUBJECTS[subject - 1])}</span></span><span>รอบที่ ${p.no} ทำแล้ว ${c.done} จาก ${TOTAL}${c.done ? ` ถูก ${c.right} ข้อ` : ''}</span></div>
+    ${mixHtml(p)}
     <div class="bar" aria-hidden="true"><i style="--f:${setDone(p, sn)}%"></i></div>
-    <div class="ask"><p class="qn"><span class="num">ข้อ ${n + 1}</span><span class="setno">ชุด ${sn + 1}</span></p><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
-    <div class="opts">${q.o.map((text, i) => {
+    <div class="ask"><p class="qn"><span class="num">ข้อ ${pos + 1}</span><span class="setno">ชุด ${sn + 1}</span>${p.sh ? `<span class="setno">รหัสข้อ ${n + 1}</span>` : ''}</p><h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
+    <div class="opts">${oo.map((i, slot) => {
       const ok = done && i === q.a, no = done && i === ans && !ok;
       const mark = ok ? (ans === i ? 'คุณตอบถูก' : 'คำตอบที่ถูก') : no ? 'คุณตอบข้อนี้' : '';
       return `<button type="button" class="opt ${ok ? 'on ok' : no ? 'on no' : ''} ${just && i === ans ? 'just' : ''}" data-act="answer" data-v="${i}" ${done ? 'disabled' : ''}>
-        <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(text)}${mark ? `<span class="sr">${mark}</span>` : ''}</span></button>`;
+        <span class="bub"><i>${LETTERS[slot]}</i></span><span class="txt">${esc(q.o[i])}${mark ? `<span class="sr">${mark}</span>` : ''}</span></button>`;
     }).join('')}</div>
-    ${done ? feedbackHtml(q, ans, just) : ''}
+    ${done ? feedbackHtml(q, ans, just, oo) + triedHtml(subject, n) : ''}
     ${done ? `<div class="after">
       <button type="button" class="btn ${showWhy ? '' : 'main'}" data-act="why" aria-expanded="${showWhy}">${showWhy ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button>
       <button type="button" class="btn" data-act="redo">ทำข้อนี้ใหม่</button></div>` : ''}
-    ${done && showWhy ? whyHtml(q) : ''}
+    ${done && showWhy ? whyHtml(q, data.refs, 'why', oo) : ''}
+    ${c.done === TOTAL ? `<section class="fin"><h2>รอบที่ ${p.no} ทำครบ ${TOTAL} ข้อแล้ว</h2><p>ถูก ${c.right} ข้อ คิดเป็น ${Math.round(c.right * 100 / TOTAL)}%</p>
+      <div class="reset" data-w="fin">${roundHtml('fin')}</div></section>` : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
-      <button type="button" class="btn" data-act="go" data-v="${n - 1}" ${n ? '' : 'disabled'}>ก่อนหน้า</button>
+      <button type="button" class="btn" data-act="go" data-v="${pos - 1}" ${pos ? '' : 'disabled'}>ก่อนหน้า</button>
       <button type="button" class="btn" data-act="pick">เลือกข้อ</button>
-      <button type="button" class="btn main" data-act="go" data-v="${n + 1}" ${n < TOTAL - 1 ? '' : 'disabled'}>ถัดไป</button>
+      <button type="button" class="btn main" data-act="go" data-v="${pos + 1}" ${pos < TOTAL - 1 ? '' : 'disabled'}>ถัดไป</button>
     </nav></div>
     <aside class="side" aria-label="เลือกข้อ">${pickerHtml()}</aside></div>`;
 }
 
 // ---------- แผ่นเลือกข้อ (ด้านข้างบนจอกว้าง หน้าต่างบนมือถือ) ----------
 function pickerHtml() {
-  const p = progress(subject);
-  const todo = find(n => p.a[n] === undefined, p.i + 1), miss = find(n => p.a[n] !== undefined && !isRight(p, n), p.i + 1);
+  const p = progress(subject), ord = orderOf(p.sh); // เลขที่เห็นคือตำแหน่งในลำดับ
+  const todo = find(j => p.a[ord[j]] === undefined, p.i + 1), miss = find(j => p.a[ord[j]] !== undefined && !isRight(p, ord[j]), p.i + 1);
   return `<div class="pick"><h2>เลือกข้อ</h2>
+    ${mixHtml(p)}
     <form><input name="n" type="number" inputmode="numeric" min="1" max="${TOTAL}" required placeholder="เลขข้อ 1 ถึง ${TOTAL}" aria-label="เลขข้อ"><button class="btn">ไป</button></form>
     <div class="quick">
       <button type="button" class="btn" data-act="go" data-v="${todo}" ${todo < 0 ? 'disabled' : ''}>ข้อที่ยังไม่ทำ</button>
@@ -214,41 +261,82 @@ function pickerHtml() {
     <div class="sets" role="group" aria-label="ชุดข้อสอบ">${[0, 1, 2, 3, 4].map(s =>
       `<button type="button" data-act="set" data-v="${s}" aria-pressed="${s === setNo}">ชุด ${s + 1}</button>`).join('')}</div>
     <div class="dots">${Array.from({length: SET}, (_, j) => {
-      const n = setNo * SET + j, d = p.a[n] !== undefined, r = isRight(p, n);
-      return `<button type="button" data-act="go" data-v="${n}" class="${d ? (r ? 'g' : 'r') : ''}" ${n === p.i ? 'aria-current="true"' : ''}
-        aria-label="ข้อ ${n + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}">${n + 1}</button>`;
+      const pos = setNo * SET + j, n = ord[pos], d = p.a[n] !== undefined, r = isRight(p, n);
+      return `<button type="button" data-act="go" data-v="${pos}" class="${d ? (r ? 'g' : 'r') : ''}" ${pos === p.i ? 'aria-current="true"' : ''}
+        aria-label="ข้อ ${pos + 1}${d ? (r ? ' ตอบถูก' : ' ตอบผิด') : ''}">${pos + 1}</button>`;
     }).join('')}</div>
     <p class="key">สีเขียวคือตอบถูก สีแดงคือตอบผิด</p>
-    <div class="reset">${confirming
-      ? `<p>ล้างคำตอบทั้งหมดของวิชานี้หรือไม่ ล้างแล้วเรียกคืนไม่ได้</p>
-         <button type="button" class="btn danger" data-act="wipe">ล้างคำตอบ</button><button type="button" class="btn" data-act="keep">เก็บไว้</button>`
-      : `<button type="button" class="btn danger" data-act="wipeask" ${count(subject).done ? '' : 'disabled'}>ล้างคำตอบวิชานี้</button>`}</div></div>`;
+    <div class="reset" data-w="pick">${roundHtml('pick')}</div></div>`;
 }
 function drawPicker() {
   const side = app.querySelector('.side');
   if (side) side.innerHTML = pickerHtml();
+  const fin = app.querySelector('.fin .reset');
+  if (fin) fin.innerHTML = roundHtml('fin');
   if (dlg.open) dlg.innerHTML = pickerHtml() + '<button type="button" class="btn close" data-act="close">ปิด</button>';
 }
 const refocus = act => (dlg.open ? dlg : app).querySelector(act)?.focus({preventScroll: true});
 
-function go(n) {
-  if (!(n >= 0 && n < TOTAL)) return;
-  progress(subject).i = n; save();
-  setNo = Math.floor(n / SET); showWhy = false; confirming = false;
+// ไปที่ตำแหน่ง pos ในลำดับปัจจุบัน
+function go(pos) {
+  if (!(pos >= 0 && pos < TOTAL)) return;
+  const p = progress(subject);
+  p.i = pos;
+  // ตำแหน่งนับเป็นการเปลี่ยนแปลงเมื่อรับข้อมูลจากบัญชีแล้วเท่านั้น เครื่องที่ข้อมูลเก่าจะไม่ทับลำดับของอีกเครื่อง
+  if (remoteOk) { touch(subject); statsDirty = true; }
+  save();
+  setNo = Math.floor(pos / SET); showWhy = false; confirming = '';
   if (dlg.open) dlg.close();
   render();
   scrollTo(0, 0);
   $('stem').focus({preventScroll: true});
 }
 function answer(i) {
-  const p = progress(subject), n = p.i;
-  if (p.a[n] !== undefined) return;
+  const p = progress(subject), n = orderOf(p.sh)[p.i];
+  if (!(i >= 0 && i <= 3) || p.a[n] !== undefined) return;
   p.a[n] = i;
-  if (i === data.items[n].a) (p.k ||= {})[n] = 1;
+  if (i === data.items[n].a) p.k[n] = 1;
+  touch(subject);
   recordAnswer(subject, n, i, i === data.items[n].a);
   save();
   render(true);
   refocus('[data-act=why]');
+}
+// สลับลำดับข้อและตัวเลือก คำตอบของรอบนี้ยังอยู่
+function mix() {
+  const p = progress(subject);
+  p.sh = newSeed(); p.i = firstTodo(p);
+  touch(subject); scheduleUpload();
+  go(p.i);
+  toast('สลับลำดับข้อและตัวเลือกแล้ว');
+}
+// กลับไปเรียงตามปกติ โดยอยู่ที่ข้อเดิม
+function unmix() {
+  const p = progress(subject);
+  p.i = orderOf(p.sh)[p.i]; p.sh = 0;
+  touch(subject); scheduleUpload();
+  go(p.i);
+  toast('เรียงตามปกติแล้ว');
+}
+// จบรอบนี้ เก็บผลไว้ แล้วเริ่มรอบถัดไป
+function newRound(shuffled) {
+  const r = nextRound(st.r['s' + subject], progress(subject), Date.now(), shuffled ? newSeed() : 0);
+  store.s[subject] = r.p;
+  if (statsOwner) st.r['s' + subject] = r.rounds;
+  touch(subject); scheduleUpload();
+  go(0);
+  toast(`เริ่มรอบที่ ${r.p.no} แล้ว`);
+}
+
+// ข้อความสั้นด้านบนจอ หายเองใน 3 วินาที
+const toastEl = document.createElement('div');
+toastEl.className = 'toast'; toastEl.setAttribute('role', 'status');
+document.body.append(toastEl);
+let toastTimer = 0;
+function toast(text) {
+  clearTimeout(toastTimer);
+  toastEl.textContent = text;
+  toastTimer = setTimeout(() => { toastEl.textContent = ''; }, 3000);
 }
 
 // ---------- หน้าเข้าสู่ระบบ และสิทธิ์ ----------
@@ -543,6 +631,35 @@ const canon = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !A
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
 const redrawStats = () => { if (location.hash.startsWith('#stats')) route(); };
 
+// บันทึกว่าความคืบหน้าของวิชาเปลี่ยน แล้วคัดลอกลงสถิติเพื่อส่งขึ้นบัญชี
+function touch(id) {
+  const p = progress(id), sk = 's' + id;
+  p.u = Math.max(Date.now(), p.u + 1);
+  if (statsOwner) st.p[sk] = mergeProgress(p, st.p[sk]);
+}
+// รับความคืบหน้าจากสถิติที่รวมแล้ว ยกเว้นวิชาที่เปิดอยู่ คืน true ถ้ามีอะไรเปลี่ยน
+function pullProgress() {
+  let changed = false;
+  if (!statsOwner) return changed;
+  for (let id = 1; id <= SUBJECTS.length; id++) {
+    const mine = store.s[id], both = mergeProgress(mine, st.p['s' + id]);
+    if (!both || (!both.u && !tally(both).done)) continue;
+    st.p['s' + id] = both;
+    if (id === subject || (mine && canon(mine) === canon(both))) continue;
+    store.s[id] = mergeProgress(both, null); // สำเนาแยก ไม่ใช้วัตถุร่วมกับสถิติ
+    changed = true;
+  }
+  if (changed) save();
+  return changed;
+}
+// หน้าแรกแสดงความคืบหน้า วาดใหม่เมื่อได้ของเครื่องอื่นมา โดยไม่เลื่อนจอ
+const redrawHome = () => {
+  if (!inApp() || !app.querySelector('.sheet')) return;
+  const y = scrollY;
+  showHome();
+  scrollTo(0, y);
+};
+
 // เริ่มสถิติของบัญชีที่เข้าสู่ระบบ อ่านจากเครื่องก่อน แล้วรวมกับของบัญชีเมื่ออ่านได้
 function startStats(email, g) {
   clearTimeout(statsTimer); statsTimer = 0;
@@ -552,6 +669,7 @@ function startStats(email, g) {
   syncStats(email, g);
 }
 async function syncStats(email, g) {
+  const shown = statsReady ? canon(st) : ''; // อ่านซ้ำแล้วไม่มีอะไรใหม่ ไม่ต้องวาดหน้าสถิติใหม่
   let remote;
   try { remote = await loadStats(email); }
   catch {
@@ -563,11 +681,14 @@ async function syncStats(email, g) {
   remote = remote ? clean(remote) : null;
   const base = readLocal(email) ?? st;
   st = !statsPrior && !remote ? mergeStats(seedFromProgress(), base) : mergeStats(base, remote);
+  statsPrior = true;
+  const pulled = pullProgress();
   remoteOk = true; statsReady = true; statsErr = false;
   saveLocal();
   statsDirty = canon(st) !== canon(remote ?? emptyStats());
   if (statsDirty) scheduleUpload();
-  redrawStats();
+  if (pulled) redrawHome();
+  if (canon(st) !== shown) redrawStats();
 }
 // ส่งขึ้นบัญชีหลังเปลี่ยนแปลง 20 วินาที หรือทันทีหลังสอบ ยังไม่เคยอ่านบัญชีได้ต้องอ่านก่อนเขียนเสมอ
 function scheduleUpload() {
@@ -587,6 +708,7 @@ async function uploadNow() {
       if (g !== gen) return;
       st = mergeStats(st, remote ? clean(remote) : null);
       remoteOk = true;
+      pullProgress();
       saveLocal();
     }
     const json = canon(st);
@@ -1057,7 +1179,7 @@ function showStatsSub(id) {
 function startDrill(kind, id, area) {
   const list = kind === 'wrong' ? wrongDrill(st, id) : areaDrill(st, id, AREAS[id].map, area);
   if (!list.length) return;
-  drill = {kind, id, area, list, pos: 0, ans: {}, end: false, why: false};
+  drill = {kind, id, area, list, seed: newSeed(), pos: 0, ans: {}, end: false, why: false};
   navTo('#drill');
 }
 const drillTitle = d => d.kind === 'wrong' ? 'ฝึกข้อที่ผิด' : AREAS[d.id].names[d.area];
@@ -1080,19 +1202,20 @@ function renderDrill() {
     return;
   }
   const p = d.pos, n = d.list[p], q = items[n], ans = d.ans[p], done = ans !== undefined;
+  const oo = optOrder(d.seed, n); // การฝึกสลับตัวเลือกเสมอ
   app.innerHTML = `<div class="room"><div class="work c${d.id}">
     <div class="where"><span class="tag"><span class="tile"><svg aria-hidden="true"><use href="img/icons.svg#s${d.id}"/></svg></span><span>${esc(SUBJECTS[d.id - 1])}</span></span><span>${esc(title)}</span></div>
     <div class="bar" aria-hidden="true"><i style="--f:${Math.round(p * 100 / total)}%"></i></div>
     <div class="ask"><p class="qn"><span class="num">ข้อ ${p + 1}</span><span class="setno">จาก ${total} ข้อ ข้อที่ ${n + 1} ในวิชา</span></p>
       <h1 id="stem" tabindex="-1">${esc(q.s)}</h1></div>
-    <div class="opts">${q.o.map((text, i) => {
+    <div class="opts">${oo.map((i, slot) => {
       const ok = done && i === q.a, no = done && i === ans && !ok;
       return `<button type="button" class="opt ${ok ? 'on ok' : no ? 'on no' : ''}" data-act="dans" data-v="${i}" ${done ? 'disabled' : ''}>
-        <span class="bub"><i>${LETTERS[i]}</i></span><span class="txt">${esc(text)}</span></button>`;
+        <span class="bub"><i>${LETTERS[slot]}</i></span><span class="txt">${esc(q.o[i])}</span></button>`;
     }).join('')}</div>
-    ${done ? feedbackHtml(q, ans, false) : ''}
+    ${done ? feedbackHtml(q, ans, false, oo) + triedHtml(d.id, n) : ''}
     ${done ? `<div class="after"><button type="button" class="btn ${d.why ? '' : 'main'}" data-act="dwhy" aria-expanded="${d.why}">${d.why ? 'ซ่อนเฉลย' : 'ดูเฉลย'}</button></div>` : ''}
-    ${done && d.why ? whyHtml(q, refs, null) : ''}
+    ${done && d.why ? whyHtml(q, refs, null, oo) : ''}
     <nav class="nav" aria-label="เปลี่ยนข้อ">
       <button type="button" class="btn" data-act="dgo" data-v="${p - 1}" ${p ? '' : 'disabled'}>ก่อนหน้า</button>
       <a class="btn" href="#stats">กลับไปสถิติ</a>
@@ -1103,7 +1226,7 @@ function renderDrill() {
 }
 function drillAnswer(i) {
   const d = drill;
-  if (!d || d.end || d.ans[d.pos] !== undefined) return;
+  if (!d || d.end || !(i >= 0 && i <= 3) || d.ans[d.pos] !== undefined) return;
   const n = d.list[d.pos], q = cache.get(d.id).items[n];
   d.ans[d.pos] = i;
   recordAnswer(d.id, n, i, i === q.a);
@@ -1122,7 +1245,7 @@ function drillAgain() {
   if (!d) return navTo('#stats');
   const list = d.kind === 'wrong' ? wrongDrill(st, d.id) : areaDrill(st, d.id, AREAS[d.id].map, d.area);
   if (!list.length) return navTo('#stats');
-  drill = {...d, list, pos: 0, ans: {}, end: false, why: false};
+  drill = {...d, list, seed: newSeed(), pos: 0, ans: {}, end: false, why: false};
   renderDrill();
 }
 
@@ -1204,16 +1327,19 @@ const actions = {
     if (showWhy) $('why').scrollIntoView({block: 'nearest', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
   },
   redo() {
-    const p = progress(subject);
-    delete p.a[p.i]; if (p.k) delete p.k[p.i];
-    save(); showWhy = false; render(); $('stem').focus({preventScroll: true});
+    const p = progress(subject), n = orderOf(p.sh)[p.i];
+    delete p.a[n]; delete p.k[n];
+    p.z[n] = (p.z[n] || 0) + 1; // เมื่อสลับอยู่ ตัวเลือกของข้อนี้จะเรียงใหม่
+    touch(subject); scheduleUpload(); save(); showWhy = false; render(); $('stem').focus({preventScroll: true});
   },
-  pick() { confirming = false; setNo = Math.floor(progress(subject).i / SET); dlg.showModal(); drawPicker(); dlg.scrollTop = 0; },
+  mix: () => mix(),
+  unmix: () => unmix(),
+  pick() { confirming = ''; setNo = Math.floor(progress(subject).i / SET); dlg.showModal(); drawPicker(); dlg.scrollTop = 0; },
   close: () => dlg.close(),
   set(v) { setNo = v; drawPicker(); refocus(`[data-act=set][data-v="${v}"]`); },
-  wipeask() { confirming = true; drawPicker(); refocus('[data-act=keep]'); },
-  keep() { confirming = false; drawPicker(); refocus('[data-act=wipeask]'); },
-  wipe() { store.s[subject] = {i: 0, a: {}, k: {}}; go(0); },
+  wipeask(_, btn) { confirming = btn.dataset.w; drawPicker(); refocus(`[data-w=${confirming}] [data-act=keep]`); },
+  keep() { const w = confirming; confirming = ''; drawPicker(); refocus(`[data-w=${w}] [data-act=wipeask]`); },
+  wipe: v => newRound(v === 1),
 
   signin: (_, btn) => signInNow(btn),
   signout: () => signOutNow(),
@@ -1283,7 +1409,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (drill && h === '#drill') {
-    if (/^[1-4]$/.test(e.key)) drillAnswer(Number(e.key) - 1);
+    if (/^[1-4]$/.test(e.key)) drillAnswer(optOrder(drill.seed, drill.list[drill.pos])[Number(e.key) - 1]);
     else if (e.key === 'ArrowRight') drillGo(drill.pos + 1);
     else if (e.key === 'ArrowLeft') drillGo(drill.pos - 1);
     return;
@@ -1291,11 +1417,22 @@ document.addEventListener('keydown', e => {
   if (!subject) return;
   if (e.key === 'ArrowRight') go(progress(subject).i + 1);
   else if (e.key === 'ArrowLeft') go(progress(subject).i - 1);
-  else if (/^[1-4]$/.test(e.key)) answer(Number(e.key) - 1);
+  else if (/^[1-4]$/.test(e.key)) { // เลข 1 ถึง 4 คือตัวเลือกตามที่เห็นจากบนลงล่าง
+    const p = progress(subject);
+    answer(optsOf(p, orderOf(p.sh)[p.i])[Number(e.key) - 1]);
+  }
 });
 // ช่วงสอบ: กลับมาหน้าจอ ส่งสถิติที่ค้างอยู่ทันที และไม่วาดซ้ำเมื่อเปลี่ยนหน้าที่ซ่อน
+// กลับมาหลังหายไปเกิน 1 นาที อ่านจากบัญชีใหม่ เพราะอาจทำต่อในเครื่องอื่นระหว่างนั้น
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && statsDirty) uploadNow();
+  if (document.visibilityState === 'hidden') {
+    hiddenAt = Date.now();
+    if (statsDirty) uploadNow();
+  } else if (hiddenAt && Date.now() - hiddenAt > 60000 && statsOwner && statsReady) {
+    remoteOk = false; // ถ้าอ่านไม่ได้ การส่งครั้งถัดไปจะอ่านก่อนเขียน
+    syncStats(statsOwner, gen);
+  }
 });
 // รายการผลสอบ: เปิดกลุ่มไหนก็โหลดเฉลยของวิชานั้นตอนนั้น
 document.addEventListener('toggle', e => {

@@ -1,12 +1,15 @@
 // สถิติคำตอบ: ฟังก์ชันล้วน ไม่แตะ DOM ใช้ทั้งในเบราว์เซอร์และในการทดสอบ node
 // โครงข้อมูล st = {v: 1, q: {s1: {"12": [ทำ, ผิด, ตอบผิดครั้งล่าสุด, ถูกครั้งล่าสุด]}}, x: [ผลสอบ]}
+// และ r: {s1: [{t, no, done, right}]} รอบที่จบแล้วของโหมดฝึก กับ p: {s1: ความคืบหน้ารอบปัจจุบัน} ดู progress.js
 // คีย์ "12" คือลำดับข้อจาก 0 (ข้อ 13 ในหน้าจอ) ตอบผิดครั้งล่าสุด -1 คือไม่ได้ตอบหรือไม่เคยผิด
+import {cleanProgressMap, cleanRounds, mergeProgress, mergeRounds} from './progress.js';
+
 export const MIN_SUBJECT = 10; // ต้องตอบอย่างน้อยกี่ข้อจึงคิดคะแนนวิชา
 export const MIN_AREA = 5;     // ต้องตอบอย่างน้อยกี่ข้อจึงคิดคะแนนหมวด
 export const PASS_PCT = 60;
 export const X_MAX = 50;
 
-export const emptyStats = () => ({v: 1, q: {}, x: []});
+export const emptyStats = () => ({v: 1, q: {}, x: [], r: {}, p: {}});
 
 // อ่านข้อมูลที่เก็บไว้ ซึ่งอาจผิดรูปแบบ จึงตรวจทีละส่วนและทิ้งส่วนที่ใช้ไม่ได้
 export function clean(obj) {
@@ -27,6 +30,11 @@ export function clean(obj) {
       && Number.isFinite(r.n) && Number.isFinite(r.ok) && Number.isFinite(r.sec) && r.by && typeof r.by === 'object')
       .sort((p, q) => q.t - p.t).slice(0, X_MAX);
   }
+  for (let id = 1; id <= 8; id++) {
+    const rounds = cleanRounds(obj.r?.['s' + id]);
+    if (rounds.length) out.r['s' + id] = rounds;
+  }
+  out.p = cleanProgressMap(obj.p, 's');
   return out;
 }
 
@@ -43,6 +51,11 @@ export function mergeStats(a, b) {
   const seen = new Map();
   for (const r of [...A.x, ...B.x]) if (!seen.has(r.t)) seen.set(r.t, r);
   out.x = [...seen.values()].sort((p, q) => q.t - p.t).slice(0, X_MAX);
+  for (let id = 1; id <= 8; id++) {
+    const sk = 's' + id, rounds = mergeRounds(A.r[sk], B.r[sk]), p = mergeProgress(A.p[sk], B.p[sk]);
+    if (rounds.length) out.r[sk] = rounds;
+    if (p) out.p[sk] = p;
+  }
   return out;
 }
 
