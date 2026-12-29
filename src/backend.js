@@ -160,14 +160,29 @@ export async function approve(emails) {
   }
 }
 
-export function revoke(email) {
+// ยกเลิกสิทธิ์: ลบสิทธิ์กับการเข้าใช้ในชุดเดียวกัน ส่วนสถิติลบแยกต่างหาก
+// ถ้ากฎยังไม่อัปเดต การลบสถิติจะล้มเหลวเงียบ ๆ แต่การยกเลิกสิทธิ์ยังสำเร็จ
+export async function revoke(email) {
   const e = norm(email);
   const batch = writeBatch(db);
   batch.delete(doc(db, 'allow', e));
   batch.delete(doc(db, 'seen', e));
-  return batch.commit();
+  await batch.commit();
+  try { await deleteDoc(doc(db, 'stats', e)); } catch {}
 }
 
 export function decline(email) {
   return deleteDoc(doc(db, 'requests', norm(email)));
+}
+
+// ---------- สถิติ ----------
+// คืนค่า null ถ้ายังไม่มีข้อมูลหรือข้อมูลอ่านไม่ได้ ส่วนความล้มเหลวของเครือข่ายจะโยนออกไป
+export async function loadStats(email) {
+  const snap = await getDoc(doc(db, 'stats', norm(email)));
+  if (!snap.exists()) return null;
+  try { return JSON.parse(snap.data().json); } catch { return null; }
+}
+
+export function saveStats(email, obj) {
+  return setDoc(doc(db, 'stats', norm(email)), {at: serverTimestamp(), json: JSON.stringify(obj)});
 }

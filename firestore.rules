@@ -38,6 +38,17 @@ service cloud.firestore {
         && request.resource.data.at == request.time && request.resource.data.n == resource.data.n + 1;
       allow read, delete: if isOwner();
     }
+    // สถิติคำตอบ: นักศึกษาเขียนและอ่านได้เฉพาะของตัวเอง อาจารย์อ่านและลบได้ทุกคน
+    match /stats/{e} {
+      allow get: if isOwner() || (isApproved() && e == me());
+      allow list, delete: if isOwner();
+      allow create, update: if (isOwner() || isApproved()) && e == me()
+        && request.resource.data.keys().hasOnly(['at', 'json'])
+        && request.resource.data.keys().hasAll(['at', 'json'])
+        && request.resource.data.at == request.time
+        && request.resource.data.json is string
+        && request.resource.data.json.size() <= 400000;
+    }
     match /exams/{id} {
       allow get: if isOwner() || isApproved();
       allow write: if isOwner();
